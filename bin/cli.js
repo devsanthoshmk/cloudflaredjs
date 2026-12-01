@@ -3,21 +3,19 @@
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import dns from 'node:dns/promises';
-import path from 'node:path';
 import { createTunnel } from '../main.js';
+import {
+  DEFAULT_PUBLISH_URL,
+  DEFAULT_PAGES_URL,
+  normalizePublishUrl,
+  validateKey,
+  deriveDefaultKey,
+  publishTunnelUrl,
+} from '../lib/publish.js';
 
 const PKG = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8')
 );
-
-const DEFAULT_PUBLISH_URL = (
-  process.env.CFJS_PUBLISH_URL || 'https://cfjs.sanpro.workers.dev'
-).replace(/\/+$/, '');
-const DEFAULT_PAGES_URL = (
-  process.env.CFJS_PAGES_URL || 'https://cfdjs.pages.dev'
-).replace(/\/+$/, '');
-const KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-const RESERVED_KEYS = new Set(['_u', '_health']);
 
 const HELP_TEXT = `cloudflaredjs v${PKG.version} - Persistent Cloudflare Quick Tunnel CLI
 
@@ -252,88 +250,51 @@ async function runCheck(positionals, flags) {
 }
 
 async function publishUrl({ workerUrl, key, token, url, jsonMode }) {
-  const base = workerUrl.replace(/\/+$/, '');
-  const encodedKey = encodeURIComponent(key);
-  const endpoint = `${base}/_u/${encodedKey}`;
-  const proxyUrl = `${base}/${encodedKey}`;
-  const pagesUrl = `${DEFAULT_PAGES_URL}/${encodedKey}`;
-  const headers = { 'content-type': 'application/json' };
-  if (token) {
-    headers.authorization = `Bearer ${token}`;
-  }
-
+  const endpoint = `${workerUrl.replace(/\/+$/, '')}/_u/${encodeURIComponent(key)}`;
   try {
-    const res = await fetch(endpoint, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ url }),
-      signal: AbortSignal.timeout(10000),
+    const result = await publishTunnelUrl({
+      endpoint: workerUrl,
+      key,
+      url,
+      token,
+      pagesUrl: DEFAULT_PAGES_URL,
     });
-
-    if (!res.ok) {
-      const bodyText = await res.text().catch(() => '');
-      const errMsg = `HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 200)}` : ''}`;
-      if (jsonMode) {
-        emitJson({
-          type: 'publish_error',
-          time: new Date().toISOString(),
-          url,
-          key,
-          endpoint,
-          status: res.status,
-          error: errMsg,
-        });
-      } else {
-        console.error(`[cloudflaredjs] Publish failed (${endpoint}): ${errMsg}`);
-      }
-      return;
-    }
-
     if (jsonMode) {
       emitJson({
         type: 'published',
         time: new Date().toISOString(),
-        url,
-        key,
-        endpoint,
-        proxyUrl,
-        pagesUrl,
-        status: res.status,
+        url: result.url,
+        key: result.key,
+        endpoint: result.endpoint,
+        proxyUrl: result.proxyUrl,
+        pagesUrl: result.pagesUrl,
+        status: result.status,
       });
     } else {
-      console.log(`[cloudflaredjs] Published (${key}) -> ${proxyUrl}`);
-      console.log(`[cloudflaredjs] Pages viewer -> ${pagesUrl}`);
+      console.log(`[cloudflaredjs] Published (${result.key}) -> ${result.proxyUrl}`);
+      console.log(`[cloudflaredjs] Pages viewer -> ${result.pagesUrl}`);
     }
   } catch (err) {
+    const target = err.endpoint || endpoint;
     if (jsonMode) {
-      emitJson({
+      const evt = {
         type: 'publish_error',
         time: new Date().toISOString(),
         url,
         key,
-        endpoint,
+        endpoint: target,
         error: err.message,
-      });
+      };
+      if (err.status !== undefined) {
+        evt.status = err.status;
+      }
+      emitJson(evt);
     } else {
-      console.error(`[cloudflaredjs] Publish error (${endpoint}): ${err.message}`);
+      console.error(
+        `[cloudflaredjs] Publish ${err.status !== undefined ? 'failed' : 'error'} (${target}): ${err.message}`
+      );
     }
   }
-}
-
-function deriveDefaultKey(port) {
-  const rawBase = path.basename(process.cwd()) || 'cfjs';
-  const sanitizedBase = rawBase
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[-_]+|[-_]+$/g, '');
-  const suffix = `-${port}`;
-  const maxBaseLen = Math.max(1, 64 - suffix.length);
-  const trimmedBase = sanitizedBase.slice(0, maxBaseLen).replace(/[-_]+$/g, '');
-  const candidate = trimmedBase ? `${trimmedBase}${suffix}` : `cfjs${suffix}`;
-  if (!KEY_RE.test(candidate) || RESERVED_KEYS.has(candidate)) {
-    return `cfjs${suffix}`;
-  }
-  return candidate;
 }
 
 const SAFE_TUNNEL_URL_RE = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i;
@@ -441,41 +402,13 @@ async function runStart(positionals, flags) {
   let publish;
   let key;
   if (wantsPublish) {
-    if (flags.publish === true) {
-      publish = DEFAULT_PUBLISH_URL;
-    } else if (hasPublish) {
-      const trimmedPublish = flags.publish.trim();
-      if (!trimmedPublish) {
-        throw new Error('--publish must be a non-empty http(s) URL.');
-      }
-      publish = trimmedPublish.toLowerCase() === 'default'
-        ? DEFAULT_PUBLISH_URL
-        : trimmedPublish;
-    } else {
-      publish = DEFAULT_PUBLISH_URL;
-    }
+    publish = hasPublish
+      ? normalizePublishUrl(flags.publish, { flagName: '--publish' })
+      : DEFAULT_PUBLISH_URL;
 
-    let parsedPublish;
-    try {
-      parsedPublish = new URL(publish);
-    } catch {
-      throw new Error(`Invalid --publish URL: ${publish}`);
-    }
-    if (parsedPublish.protocol !== 'http:' && parsedPublish.protocol !== 'https:') {
-      throw new Error(`Invalid --publish URL protocol "${parsedPublish.protocol}". Expected http: or https:.`);
-    }
-    publish = publish.replace(/\/+$/, '');
-
-    if (hasKey) {
-      key = flags.key.trim();
-      if (!key || !KEY_RE.test(key) || RESERVED_KEYS.has(key)) {
-        throw new Error(
-          'Invalid --key. Use 1-64 characters matching [a-zA-Z0-9_-] (cannot be _u or _health).'
-        );
-      }
-    } else {
-      key = deriveDefaultKey(port);
-    }
+    key = hasKey
+      ? validateKey(flags.key, { flagName: '--key' })
+      : deriveDefaultKey(port);
   }
 
   if (flags.exec !== undefined && !flags.exec.trim()) {

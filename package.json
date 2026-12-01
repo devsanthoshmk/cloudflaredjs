@@ -13,6 +13,11 @@
       "import": "./main.js",
       "default": "./main.js"
     },
+    "./vite": {
+      "types": "./vite.d.ts",
+      "import": "./vite.js",
+      "default": "./vite.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
@@ -25,6 +30,9 @@
   "files": [
     "main.js",
     "index.d.ts",
+    "vite.js",
+    "vite.d.ts",
+    "lib/",
     "bin/",
     "README.md",
     "License"
@@ -49,7 +57,7 @@
     "url": "https://github.com/devsanthoshmk/cloudflaredjs/issues"
   },
   "scripts": {
-    "test": "node --test tests/cloudflaredjs.test.js cloudflare/tests/worker.test.js",
-    "lint": "node --check main.js bin/cli.js cloudflare/worker/src/index.js cloudflare/scripts/deploy.mjs"
+    "test": "node --test tests/cloudflaredjs.test.js cloudflare/tests/worker.test.js tests/vite.test.js",
+    "lint": "node --check main.js bin/cli.js lib/publish.js vite.js cloudflare/worker/src/index.js cloudflare/scripts/deploy.mjs"
   }
 }

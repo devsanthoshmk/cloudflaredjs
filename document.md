@@ -149,7 +149,34 @@ CREATE TABLE IF NOT EXISTS tunnels (
 
 ---
 
-## 5. TypeScript Definitions (`index.d.ts`)
+## 5. Shared Publish Helper (`lib/publish.js`) & Vite Plugin (`vite.js` / `vite.d.ts`)
+
+### 5.1 Shared Publish Utilities (`lib/publish.js`)
+
+Shared by both `bin/cli.js` and `vite.js`:
+
+- Exports `DEFAULT_PUBLISH_URL` (`CFJS_PUBLISH_URL` / `https://cfjs.sanpro.workers.dev`), `DEFAULT_PAGES_URL` (`CFJS_PAGES_URL` / `https://cfdjs.pages.dev`), `KEY_RE`, and `RESERVED_KEYS` (`_u`, `_health`).
+- `normalizePublishUrl(raw, { flagName })`: accepts `true` or `'default'` (resolves to `DEFAULT_PUBLISH_URL`) or a valid `http:`/`https:` URL with trailing slashes stripped.
+- `validateKey(raw, { flagName })` and `deriveDefaultKey(port, cwd)`: enforces `^[a-zA-Z0-9_-]{1,64}$` (excluding `_u`/`_health`) and derives `<dir>-<port>` from `cwd` when `--key`/`options.key` is omitted.
+- `publishTunnelUrl({ endpoint, workerUrl, key, url, token, pagesUrl })`: sends `PUT <base>/_u/<key>` with optional `Authorization: Bearer <token>` (`10000`ms timeout) and returns `{ ok, url, key, endpoint, proxyUrl, pagesUrl, status }`.
+
+### 5.2 Vite Plugin (`cloudflaredjs/vite`)
+
+Exported via `"./vite"` in `package.json` (`vite.js` + `vite.d.ts`):
+
+- **`cloudflaredTunnel(options)`:** Sets `apply: 'serve'` so production builds (`vite build`) never spawn a tunnel (while `vite preview` attaches when `preview: true` is set); returns a no-op `{ name: 'cloudflaredjs', apply: 'serve' }` plugin when `options.enabled === false`.
+- **`config(userConfig)` merging:**
+  - Uses `mergeAllowedHosts(existingAllowedHosts)` when `configureAllowedHosts !== false` to append `.trycloudflare.com` (and the `publish` hostname when publishing is enabled) without duplicates—patching `server.allowedHosts` (when not `true`), and `preview.allowedHosts` as well when `preview: true` (and not `true`).
+  - When `configureHmr !== false`, `userConfig.server?.hmr !== false`, and `hmr.clientPort` is unset, merges `server.hmr.clientPort = 443`.
+- **`configureServer(server)` & `configurePreviewServer(server)` via `attachTunnelToServer(server)`:**
+  - `configureServer(server)` always attaches to Vite's dev server; `configurePreviewServer(server)` attaches when `options.preview === true`.
+  - Starts once `server.httpServer` is listening (`httpServer.address().port`), passes `port`, `autoFaultDetectionAndUpdate: true`, `onEvent`, and passthrough `StartOptions` to `createTunnel().startCloudflared(...)`.
+  - Serializes publishing and `onUrl` callbacks via `hookQueue` on initial start and `successCallback` rotations; forwards startup, publish, and `faultCallback` errors to Vite's logger and `onError`.
+  - Hooks `httpServer.once('close', stopTunnel)` and wraps `server.close` so `tunnel.killChild()` runs idempotently when Vite stops.
+
+---
+
+## 6. TypeScript Definitions (`index.d.ts` & `vite.d.ts`)
 
 ```ts
 export type TunnelProtocol = 'auto' | 'quic' | 'http2';
@@ -224,4 +251,60 @@ export interface TunnelInstance {
 }
 
 export function createTunnel(): TunnelInstance;
+```
+
+```ts
+// cloudflaredjs/vite (vite.d.ts)
+export interface TunnelUrlInfo {
+  url: string;
+  key?: string;
+  proxyUrl?: string;
+  pagesUrl?: string;
+}
+
+export interface CloudflaredViteOptions {
+  enabled?: boolean;
+  stable?: boolean;
+  publish?: boolean | string;
+  key?: string;
+  token?: string;
+  pagesUrl?: string;
+  configureAllowedHosts?: boolean;
+  configureHmr?: boolean;
+  preview?: boolean;
+  verbose?: boolean;
+  delay?: number;
+  afterFaultRetries?: number;
+  startupTimeoutMs?: number;
+  startupMaxLines?: number;
+  startupRetries?: number;
+  publicCheckIntervalMs?: number;
+  cloudflaredPath?: string;
+  protocol?: TunnelProtocol;
+  onUrl?: (info: TunnelUrlInfo) => void;
+  onError?: (err: unknown) => void;
+  onEvent?: (event: TunnelEvent) => void;
+}
+
+export interface VitePreviewConfig {
+  allowedHosts?: string[] | true;
+  [key: string]: unknown;
+}
+
+export interface ViteUserConfig {
+  server?: ViteServerConfig;
+  preview?: VitePreviewConfig;
+  [key: string]: unknown;
+}
+
+export interface CloudflaredVitePlugin {
+  name: 'cloudflaredjs';
+  apply: 'serve';
+  config?(userConfig: ViteUserConfig): ViteUserConfig | void;
+  configureServer?(server: ViteDevServer): void;
+  configurePreviewServer?: (server: any) => void | Promise<void>;
+}
+
+export function cloudflaredTunnel(options?: CloudflaredViteOptions): CloudflaredVitePlugin;
+export default cloudflaredTunnel;
 ```

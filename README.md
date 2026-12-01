@@ -99,9 +99,34 @@ npx github:devsanthoshmk/cloudflaredjs start 3000 \
 
 ## Using with Vite Dev Server
 
-### 1. Configure `vite.config.js` / `vite.config.ts`
+### Option 1: Zero-config Vite plugin (recommended, single terminal)
 
-Vite 5.4+ / 6+ blocks unknown `Host` headers by default (`403 Blocked request`). Allow Quick Tunnel and Worker proxy hosts in `server.allowedHosts`, and set `server.hmr.clientPort: 443` if HMR WebSockets try connecting to `:5173` instead of `:443` behind HTTPS tunnels:
+Install `cloudflaredjs` (`npm install -D github:devsanthoshmk/cloudflaredjs`), then add `cloudflaredTunnel` from `cloudflaredjs/vite` to `vite.config.js` / `vite.config.ts`:
+
+```js
+import { defineConfig } from 'vite';
+import { cloudflaredTunnel } from 'cloudflaredjs/vite';
+
+export default defineConfig({
+  plugins: [
+    cloudflaredTunnel({
+      stable: true, // publishes to https://cfjs.sanpro.workers.dev/<key> & https://cfdjs.pages.dev/<key>
+      // key: 'my-vite-app', // optional: auto-derived from folder + port
+    }),
+  ],
+});
+```
+
+Then just run `npm run dev` (`vite`):
+
+- **Serve-only (`apply: 'serve'`):** Automatically skipped during `vite build`; `vite preview` is also skipped unless `preview: true` is enabled.
+- **Auto-configures Vite:** Adds `.trycloudflare.com` (and the publish hostname) to `server.allowedHosts` (and `preview.allowedHosts` when `preview: true`) to avoid `403 Blocked request`, and sets `server.hmr.clientPort: 443` when unset so HMR WebSockets work over HTTPS.
+- **Full lifecycle management:** Detects Vite's bound port (even if `5173` or `4173` increments), prints the `trycloudflare.com`, Worker proxy, and Pages URLs on startup, rotates and republishes on tunnel failure, and kills `cloudflared` cleanly when Vite exits.
+- **Plugin options:** `enabled`, `preview` (`boolean`, default `false` — enables `configurePreviewServer` + `preview.allowedHosts` for `vite preview` while `apply: 'serve'` keeps `vite build` untouched), `stable`, `publish` (`true | 'default' | string`), `key`, `token` (defaults to `CFJS_API_TOKEN`), `pagesUrl`, `configureAllowedHosts`, `configureHmr`, `onUrl`, `onError`, `onEvent`, plus all [`startCloudflared` options](#startcloudflaredoptions) (`verbose`, `delay`, `afterFaultRetries`, `startupTimeoutMs`, `startupMaxLines`, `startupRetries`, `publicCheckIntervalMs`, `cloudflaredPath`, `protocol`).
+
+### Option 2: Two-terminal CLI (or custom Node script)
+
+If you prefer not to modify `vite.config.js` via plugin, allow tunnel hosts in `server.allowedHosts` (required in Vite 5.4+ / 6+) and set `server.hmr.clientPort: 443` if HMR connects to `:5173` instead of `:443`:
 
 ```js
 import { defineConfig } from 'vite';
@@ -116,9 +141,7 @@ export default defineConfig({
 });
 ```
 
-### 2. Run Vite + `cloudflaredjs`
-
-Start Vite on its default port (`5173`) and expose it with one command:
+Run Vite on its default port (`5173`) and expose it from a second terminal:
 
 ```bash
 npx github:devsanthoshmk/cloudflaredjs start 5173 --stable --key my-vite-app
@@ -128,7 +151,7 @@ This prints both stable URLs:
 - **Worker proxy:** `https://cfjs.sanpro.workers.dev/my-vite-app`
 - **Pages iframe:** `https://cfdjs.pages.dev/my-vite-app`
 
-Or start both from a small Node script (`dev-tunnel.mjs`) using `createTunnel()` (or run `"dev:tunnel": "vite & cfjs start 5173 --stable --key my-vite-app"` in `package.json`):
+Or launch both in one Node script using `createTunnel()`:
 
 ```js
 import { spawn } from 'node:child_process';
@@ -156,10 +179,100 @@ process.on('SIGINT', () => {
 });
 ```
 
-### 3. Proxy vs Pages Iframe for Vite
+### Proxy vs Pages Iframe for Vite
 
 - **Worker Proxy (`https://cfjs.sanpro.workers.dev/my-vite-app`):** Handles Vite's root-relative `/@vite/client` and `/src/*` module requests automatically using the `__cfjs_key` cookie and `Referer` header, and forwards WebSocket upgrades (`101`) for HMR.
 - **Pages Iframe (`https://cfdjs.pages.dev/my-vite-app`):** Points the `<iframe>` directly at the active `trycloudflare.com` URL for zero proxy overhead, while auto-reloading whenever the tunnel rotates.
+
+---
+
+## Build & Preview Workflows
+
+### 1. Vite Build + Preview (single config with `preview: true`)
+
+```js
+// vite.config.js
+import { defineConfig } from 'vite';
+import { cloudflaredTunnel } from 'cloudflaredjs/vite';
+
+export default defineConfig({
+  plugins: [
+    cloudflaredTunnel({
+      stable: true,
+      preview: true,
+      key: 'my-preview',
+    }),
+  ],
+});
+```
+
+```bash
+npm run build && npm run preview
+```
+
+`vite build` stays untouched (`apply: 'serve'`), and `vite preview` automatically starts the tunnel on port `4173` and prints your stable proxy and Pages URLs.
+
+### 2. Vite / Next.js / Astro Preview via CLI
+
+```bash
+# Terminal 1: build and start preview server
+npm run build && npm run preview   # or: npm run build && npx next start -p 3000
+
+# Terminal 2: expose preview port (4173 for Vite/Astro, 3000 for Next.js)
+npx github:devsanthoshmk/cloudflaredjs start 4173 --stable --key my-preview
+```
+
+### 3. Any Static `dist/` or `out/` Build
+
+```bash
+# Serve the built directory locally
+npx serve -s dist -l 4173
+# or: python3 -m http.server 4173 -d dist
+
+# Expose with a stable preview URL
+npx github:devsanthoshmk/cloudflaredjs start 4173 --stable --key dist-preview
+```
+
+### 4. Programmatic Build-and-Share Script
+
+```js
+import { execSync, spawn } from 'node:child_process';
+import { createTunnel } from 'cloudflaredjs';
+
+execSync('npm run build', { stdio: 'inherit' });
+const server = spawn('npx', ['serve', '-s', 'dist', '-l', '4173'], { stdio: 'inherit' });
+
+const tunnel = createTunnel();
+const key = 'dist-preview';
+
+const share = async (url) => {
+  await fetch(`https://cfjs.sanpro.workers.dev/_u/${key}`, {
+    method: 'PUT',
+    headers: {
+      'content-type': 'application/json',
+      ...(process.env.CFJS_API_TOKEN
+        ? { authorization: `Bearer ${process.env.CFJS_API_TOKEN}` }
+        : {}),
+    },
+    body: JSON.stringify({ url }),
+  });
+  console.log('Proxy:', `https://cfjs.sanpro.workers.dev/${key}`); // tiny reverse proxy
+  console.log('Pages:', `https://cfdjs.pages.dev/${key}`); // auto-reloading iframe for reviewers
+};
+
+const initialUrl = await tunnel.startCloudflared({
+  port: 4173,
+  autoFaultDetectionAndUpdate: true,
+  successCallback: (newUrl) => void share(newUrl),
+  faultCallback: ({ message }) => {
+    console.error('Tunnel failed:', message);
+    server.kill('SIGTERM');
+    process.exit(1);
+  },
+});
+
+await share(initialUrl);
+```
 
 ---
 
