@@ -969,7 +969,11 @@ test("cloudflare/pages preserves iframe viewer, SEO landing page, robots.txt, an
   assert.ok(html.includes('<meta name="robots" content="index, follow" />'));
   assert.ok(html.includes('property="og:title"'));
   assert.ok(html.includes('name="twitter:card"'));
-  assert.ok(html.includes("YOUR_GSC_VERIFICATION_TOKEN"));
+  assert.ok(
+    html.includes(
+      '<meta name="google-site-verification" content="_UfKaErlfCIJcLEcS64SAVPbqN0WcyQNjHoJG25D-q8" />',
+    ),
+  );
   assert.ok(html.includes("https://github.com/devsanthoshmk/cloudflaredjs/releases/tag/v2.0.0"));
 
   // Valid JSON-LD SoftwareApplication schema
