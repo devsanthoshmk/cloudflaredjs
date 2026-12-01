@@ -95,6 +95,74 @@ npx github:devsanthoshmk/cloudflaredjs start 3000 \
 # (or `npx cloudflaredjs start ...` once published to npm)
 ```
 
+---
+
+## Using with Vite Dev Server
+
+### 1. Configure `vite.config.js` / `vite.config.ts`
+
+Vite 5.4+ / 6+ blocks unknown `Host` headers by default (`403 Blocked request`). Allow Quick Tunnel and Worker proxy hosts in `server.allowedHosts`, and set `server.hmr.clientPort: 443` if HMR WebSockets try connecting to `:5173` instead of `:443` behind HTTPS tunnels:
+
+```js
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  server: {
+    allowedHosts: ['.trycloudflare.com', 'cfjs.sanpro.workers.dev'], // or `true` for local dev
+    hmr: {
+      clientPort: 443,
+    },
+  },
+});
+```
+
+### 2. Run Vite + `cloudflaredjs`
+
+Start Vite on its default port (`5173`) and expose it with one command:
+
+```bash
+npx github:devsanthoshmk/cloudflaredjs start 5173 --stable --key my-vite-app
+```
+
+This prints both stable URLs:
+- **Worker proxy:** `https://cfjs.sanpro.workers.dev/my-vite-app`
+- **Pages iframe:** `https://cfdjs.pages.dev/my-vite-app`
+
+Or start both from a small Node script (`dev-tunnel.mjs`) using `createTunnel()` (or run `"dev:tunnel": "vite & cfjs start 5173 --stable --key my-vite-app"` in `package.json`):
+
+```js
+import { spawn } from 'node:child_process';
+import { createTunnel } from 'cloudflaredjs';
+
+const vite = spawn('npx', ['vite', '--port', '5173'], { stdio: 'inherit' });
+const tunnel = createTunnel();
+
+const url = await tunnel.startCloudflared({
+  port: 5173,
+  autoFaultDetectionAndUpdate: true,
+  successCallback: (newUrl) => console.log('Tunnel rotated:', newUrl),
+  faultCallback: ({ message }) => {
+    console.error('Tunnel failed:', message);
+    vite.kill('SIGTERM');
+    process.exit(1);
+  },
+});
+
+console.log('Vite live at:', url);
+process.on('SIGINT', () => {
+  tunnel.killChild();
+  vite.kill('SIGINT');
+  process.exit(0);
+});
+```
+
+### 3. Proxy vs Pages Iframe for Vite
+
+- **Worker Proxy (`https://cfjs.sanpro.workers.dev/my-vite-app`):** Handles Vite's root-relative `/@vite/client` and `/src/*` module requests automatically using the `__cfjs_key` cookie and `Referer` header, and forwards WebSocket upgrades (`101`) for HMR.
+- **Pages Iframe (`https://cfdjs.pages.dev/my-vite-app`):** Points the `<iframe>` directly at the active `trycloudflare.com` URL for zero proxy overhead, while auto-reloading whenever the tunnel rotates.
+
+---
+
 ## CLI Reference
 
 ```text
