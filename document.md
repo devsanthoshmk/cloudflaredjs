@@ -76,7 +76,7 @@ When `autoFaultDetectionAndUpdate: true`, `startHealthCheckLoop()` schedules non
 - Parses `--flag=value`, `--flag value`, bare `--publish`, `-p <port>`, `-h`/`--help`, `-v`/`--version`, `--verbose`, `--json`, `--stable`, and `--` positional separators.
 - Rejects unknown flags, values on boolean flags (`--json=false`, `--stable=true`), empty numeric strings (`--delay=`), invalid ports (`1`–`65535`), invalid `--publish` URLs (must be `http:`/`https:`), and `--key` without `--publish` or `--stable`.
 - **Publish defaults & key derivation:**
-  - `--stable`, bare `--publish`, and `--publish=default` resolve to `CFJS_PUBLISH_URL` (default `https://cfjs.sanpro.workers.dev`) and emit Pages links under `CFJS_PAGES_URL` (default `https://cfjs-dci.pages.dev`, overridable via `CFJS_PAGES_URL` or custom domain).
+  - `--stable`, bare `--publish`, and `--publish=default` resolve to `CFJS_PUBLISH_URL` (default `https://cfjs.sanpro.workers.dev`) and emit Pages links under `CFJS_PAGES_URL` (default `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or custom domain).
   - When `--key` is omitted, `deriveDefaultKey(port)` generates `<cwd-basename>-<port>` sanitized to `^[a-zA-Z0-9_-]{1,64}$` (falling back to `cfjs-<port>` if invalid or reserved `_u`/`_health`). Explicit `--key` values undergo the same regex and reserved-key checks.
 - When `--json` is enabled, emits all tunnel lifecycle events plus `published` (`{ url, key, endpoint, proxyUrl, pagesUrl, status }`), `publish_error`, `exec_error`, `hook_error`, and `fatal` events as NDJSON to `stdout`, redirecting `--exec` child `stdout`/`stderr` to `stderr`.
 - Serializes `--publish` (`PUT <workerUrl>/_u/<key>`) and `--exec` hooks through `hookQueue` so initial and rotated URLs never race out of order.
@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS tunnels (
 
 ## 4. Cloudflare Pages Internals (`cloudflare/pages/index.html`)
 
-- **Project configuration:** `cloudflare/pages/wrangler.jsonc` sets `name: "cfjs"` (serving at `https://cfjs-dci.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), and `cloudflare/scripts/deploy.mjs` falls back to `CF_PAGES_PROJECT || pagesConfig.name || "cfjs"`.
+- **Project configuration:** `cloudflare/pages/wrangler.jsonc` sets `name: "cfdjs"` (serving at `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), and `cloudflare/scripts/deploy.mjs` falls back to `CF_PAGES_PROJECT || pagesConfig.name || "cfdjs"`.
 - **Key resolution (`resolveKey`):** `?k=` or `?key=` query param → `#<key>` hash → first pathname segment (ignoring `index.html`).
 - **Worker URL resolution (`resolveWorkerUrl`):** `?api=<url>` query param → `fetch("/config.json", { cache: "no-store" })` guarded by `content-type.includes("json")` (so SPA HTML fallbacks never throw JSON parse errors) → built-in `https://cfjs.sanpro.workers.dev` fallback.
 - **Polling (`syncTunnel`):** Polls `GET <workerUrl>/_u/<key>` every `10000` ms using a `syncing` re-entrancy guard and `finally` rescheduling (`scheduleNextPoll()`).

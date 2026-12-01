@@ -816,5 +816,5 @@ test('CLI start bare --publish --key custom-app uses default worker URL and prin
   ]);
 
   assert.match(stdout, new RegExp(`${publishBase}/custom-app`));
-  assert.match(stdout, /https:\/\/cfjs-dci\.pages\.dev\/custom-app/);
+  assert.match(stdout, /https:\/\/cfdjs\.pages\.dev\/custom-app/);
 });

@@ -79,7 +79,7 @@ Both `cloudflaredjs` and the short alias `cfjs` are installed as binaries.
 ### Zero-config stable URL (one-liner)
 
 ```bash
-# Publishes to https://cfjs.sanpro.workers.dev and https://cfjs-dci.pages.dev/<dir>-3000
+# Publishes to https://cfjs.sanpro.workers.dev and https://cfdjs.pages.dev/<dir>-3000
 npx github:devsanthoshmk/cloudflaredjs start 3000 --stable
 # Equivalent bare --publish (or `npx cloudflaredjs start 3000 --stable` once published to npm):
 npx github:devsanthoshmk/cloudflaredjs start 3000 --publish
@@ -119,7 +119,7 @@ cfjs <command> [options]
 | `--public-interval <ms>` | `60000` | Periodic public `HEAD` fallback probe interval in ms (`0` disables). |
 | `--protocol <mode>` | `auto` | Transport protocol: `auto`, `quic`, or `http2`. |
 | `--bin <path>` | `cloudflared` | Path to the `cloudflared` executable. |
-| `--stable` | `false` | Publish to default stable Worker & Pages URLs (`https://cfjs.sanpro.workers.dev` / `https://cfjs-dci.pages.dev/<key>`). |
+| `--stable` | `false` | Publish to default stable Worker & Pages URLs (`https://cfjs.sanpro.workers.dev` / `https://cfdjs.pages.dev/<key>`). |
 | `--publish [workerUrl]` | `https://cfjs.sanpro.workers.dev` | Publish via `PUT <workerUrl>/_u/<key>` on start/rotation. Accepts bare `--publish`, `--publish=default`, or a custom URL (env: `CFJS_PUBLISH_URL`). |
 | `--key <key>` | `<dir>-<port>` | Optional key for `--stable`/`--publish`. Auto-derives `<cwd-basename>-<port>`; must match `^[a-zA-Z0-9_-]{1,64}$` (rejects `_u`, `_health`). |
 | `--token <apiToken>` | `CFJS_API_TOKEN` | Bearer token for `--publish` (falls back to `CFJS_API_TOKEN` env var). |
@@ -127,7 +127,7 @@ cfjs <command> [options]
 | `--verbose` | `false` | Enable verbose console logging and `./cloudflaredjs.<port>.logs.txt`. |
 | `--json` | `false` | Emit NDJSON events to `stdout` (`published` emits `{ url, key, endpoint, proxyUrl, pagesUrl, status }`; `--exec` output goes to `stderr`). |
 
-> Env overrides: `CFJS_PUBLISH_URL` (default `https://cfjs.sanpro.workers.dev`) and `CFJS_PAGES_URL` (default `https://cfjs-dci.pages.dev`, or your custom domain).
+> Env overrides: `CFJS_PUBLISH_URL` (default `https://cfjs.sanpro.workers.dev`) and `CFJS_PAGES_URL` (default `https://cfdjs.pages.dev`, or your custom domain).
 
 ### `check` & General Options
 
@@ -247,12 +247,12 @@ Stores `<key> -> https://<random>.trycloudflare.com` in Cloudflare D1 with a 3-s
 
 ### 2. Pages Seamless `<iframe>` Viewer (`cloudflare/pages/index.html`)
 
-Deployed under Pages project **`cfjs`** (serving at `https://cfjs-dci.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), a single static HTML file polls `GET <workerUrl>/_u/<key>` every 10 seconds, auto-loads your tunnel fullscreen, and reloads cleanly if the URL rotates. When neither `?api=` nor `/config.json` is present, it automatically falls back to `https://cfjs.sanpro.workers.dev`.
+Deployed under Pages project **`cfdjs`** (serving at `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), a single static HTML file polls `GET <workerUrl>/_u/<key>` every 10 seconds, auto-loads your tunnel fullscreen, and reloads cleanly if the URL rotates. When neither `?api=` nor `/config.json` is present, it automatically falls back to `https://cfjs.sanpro.workers.dev`.
 
 - **Supported URL formats:**
-  - Path: `https://cfjs-dci.pages.dev/<key>`
-  - Query: `https://cfjs-dci.pages.dev/?k=<key>` or `?key=<key>`
-  - Hash: `https://cfjs-dci.pages.dev/#<key>`
+  - Path: `https://cfdjs.pages.dev/<key>`
+  - Query: `https://cfdjs.pages.dev/?k=<key>` or `?key=<key>`
+  - Hash: `https://cfdjs.pages.dev/#<key>`
 - **Query options:**
   - `?mode=proxy` — Points the `<iframe>` at `<workerUrl>/<key>` instead of the raw `trycloudflare.com` domain (forces a fresh iframe reload via `about:blank` on rotation).
   - `?api=<workerUrl>` — Overrides `/config.json` and the default Worker URL dynamically.
@@ -276,7 +276,7 @@ CLOUDFLARE_API_TOKEN="<token>" node cloudflare/scripts/deploy.mjs
 
 - **Account guard:** Verifies the active account matches `connectwithsanthoshmk` in OAuth mode (configurable via `CF_EXPECTED_ACCOUNT`, or bypassable with `--allow-any-account`), and unconditionally blocks unintended/disallowed accounts even when `CLOUDFLARE_API_TOKEN` or `--allow-any-account` is set.
 - **D1 provisioning:** Auto-detects or creates the `cloudflaredjs-tunnels` D1 database, writes its `database_id` into `cloudflare/worker/wrangler.jsonc`, and applies `cloudflare/schema.sql`.
-- **Worker & Pages config:** Deploys the Worker, auto-populates `cloudflare/pages/config.json` from the deployed `https://*.workers.dev` URL when missing (for clean `/<key>` URLs without `?api=`), auto-creates the `cfjs` Pages project (`cloudflare/pages/wrangler.jsonc`) if needed, and deploys Pages.
+- **Worker & Pages config:** Deploys the Worker, auto-populates `cloudflare/pages/config.json` from the deployed `https://*.workers.dev` URL when missing (for clean `/<key>` URLs without `?api=`), auto-creates the `cfdjs` Pages project (`cloudflare/pages/wrangler.jsonc`) if needed, and deploys Pages.
 
 Flags & env vars: `--dry-run`, `--local` (apply `schema.sql` to local D1), `--skip-worker`, `--skip-pages`, `--allow-any-account`, `CF_EXPECTED_ACCOUNT`, and `CF_PAGES_PROJECT=<name>`. (To override `workerUrl` manually, copy `cloudflare/pages/config.example.json` to `cloudflare/pages/config.json`.)
 

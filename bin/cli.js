@@ -14,7 +14,7 @@ const DEFAULT_PUBLISH_URL = (
   process.env.CFJS_PUBLISH_URL || 'https://cfjs.sanpro.workers.dev'
 ).replace(/\/+$/, '');
 const DEFAULT_PAGES_URL = (
-  process.env.CFJS_PAGES_URL || 'https://cfjs-dci.pages.dev'
+  process.env.CFJS_PAGES_URL || 'https://cfdjs.pages.dev'
 ).replace(/\/+$/, '');
 const KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const RESERVED_KEYS = new Set(['_u', '_health']);

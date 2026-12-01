@@ -379,7 +379,7 @@ function main() {
 
   if (!skipPages) {
     const pagesProject =
-      process.env.CF_PAGES_PROJECT || pagesConfig.name || "cfjs";
+      process.env.CF_PAGES_PROJECT || pagesConfig.name || "cfdjs";
     if (!dryRun && !fs.existsSync(pagesConfigPath)) {
       console.log(
         "Warning: cloudflare/pages/config.json not found. Pages will require ?api=<workerUrl> unless you copy config.example.json to config.json.",
