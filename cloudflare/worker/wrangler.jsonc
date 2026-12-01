@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cfjs",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+
+  // Deployment target: connectwithsanthoshmk (https://cfjs.sanpro.workers.dev)
+  // Run `wrangler d1 create cloudflaredjs-tunnels` and replace database_id below.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloudflaredjs-tunnels",
+      "database_id": "65644d78-570e-4315-8614-55bd25a41133"
+    }
+  ],
+
+  // Optional custom domain base for zero-prefix subdomain routing (<key>.t.example.com).
+  // "vars": {
+  //   "BASE_DOMAIN": "t.example.com"
+  // }
+
+  // Optional write protection secret (set via CLI, never commit):
+  //   npx wrangler secret put API_TOKEN
+  "observability": {
+    "enabled": true
+  }
+}

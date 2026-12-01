@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tunnel</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #0b0d10;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #frame {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      border: 0;
+      display: none;
+      background: #fff;
+    }
+    #frame.ready {
+      display: block;
+    }
+    #status {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 999px;
+      background: rgba(17, 22, 29, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(8px);
+      font-size: 13px;
+      line-height: 1.3;
+      max-width: calc(100vw - 32px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      transition: opacity 0.2s ease;
+    }
+    #status.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #3b82f6;
+      flex: 0 0 auto;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    .dot.error {
+      background: #ef4444;
+      animation: none;
+    }
+    .dot.ok {
+      background: #22c55e;
+      animation: none;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.4; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.15); }
+    }
+    #msg {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e6edf3;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 12px;
+      line-height: 1.2;
+      cursor: pointer;
+      flex: 0 0 auto;
+    }
+    .pill-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .pill-btn[hidden] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="status" role="status" aria-live="polite">
+    <span id="dot" class="dot"></span>
+    <span id="msg">Connecting…</span>
+    <button id="retryBtn" class="pill-btn" type="button" hidden>Retry</button>
+    <button id="copyBtn" class="pill-btn" type="button" hidden>Copy link</button>
+  </div>
+  <iframe
+    id="frame"
+    title="Tunnel Content"
+    allow="clipboard-read; clipboard-write; fullscreen"
+    referrerpolicy="no-referrer-when-downgrade"
+  ></iframe>
+
+  <script>
+    (async () => {
+      const POLL_MS = 10000;
+      const KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+      const frame = document.getElementById("frame");
+      const statusEl = document.getElementById("status");
+      const dotEl = document.getElementById("dot");
+      const msgEl = document.getElementById("msg");
+      const retryBtn = document.getElementById("retryBtn");
+      const copyBtn = document.getElementById("copyBtn");
+
+      let currentUrl = null;
+      let pollTimer = null;
+      let syncing = false;
+      let copyResetTimer = null;
+
+      function setStatus(text, state = "loading") {
+        msgEl.textContent = text;
+        dotEl.className = "dot" + (state === "error" ? " error" : state === "ok" ? " ok" : "");
+        retryBtn.hidden = state !== "error";
+        copyBtn.hidden = !currentUrl;
+        statusEl.classList.remove("hidden");
+      }
+
+      function hideStatus() {
+        statusEl.classList.add("hidden");
+      }
+
+      function sanitizeHttpUrl(raw) {
+        if (typeof raw !== "string" || !raw.trim()) return null;
+        try {
+          const parsed = new URL(raw.trim());
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+          if (parsed.username || parsed.password) return null;
+          return parsed.href.replace(/\/+$/, "");
+        } catch {
+          return null;
+        }
+      }
+
+      function resolveKey() {
+        const params = new URLSearchParams(window.location.search);
+        const fromQuery = params.get("k") || params.get("key");
+        if (fromQuery && KEY_RE.test(fromQuery)) return fromQuery;
+
+        const hash = window.location.hash.replace(/^#\/?/, "").trim();
+        if (hash && KEY_RE.test(hash)) return hash;
+
+        const pathSeg = window.location.pathname.split("/").filter(Boolean)[0];
+        if (pathSeg && pathSeg !== "index.html" && KEY_RE.test(pathSeg)) {
+          return pathSeg;
+        }
+        return null;
+      }
+
+      async function resolveWorkerUrl() {
+        const params = new URLSearchParams(window.location.search);
+        const apiParam = sanitizeHttpUrl(params.get("api"));
+        if (apiParam) return apiParam;
+
+        try {
+          const res = await fetch("/config.json", { cache: "no-store" });
+          const ct = (res.headers.get("content-type") || "").toLowerCase();
+          if (res.ok && ct.includes("json")) {
+            const cfg = await res.json();
+            const cfgUrl = sanitizeHttpUrl(cfg?.workerUrl);
+            if (cfgUrl) return cfgUrl;
+          }
+        } catch {
+          // config.json is optional when ?api= is provided
+        }
+        return "https://cfjs.sanpro.workers.dev";
+      }
+
+      copyBtn.addEventListener("click", async () => {
+        const target = currentUrl || window.location.href;
+        try {
+          await navigator.clipboard.writeText(target);
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = target;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        copyBtn.textContent = "Copied";
+        clearTimeout(copyResetTimer);
+        copyResetTimer = setTimeout(() => {
+          copyBtn.textContent = "Copy link";
+        }, 1500);
+      });
+
+      const key = resolveKey();
+      if (!key) {
+        setStatus("Missing tunnel key (use /<key>, ?k=<key>, or #<key>)", "error");
+        retryBtn.hidden = true;
+        return;
+      }
+
+      const workerUrl = await resolveWorkerUrl();
+      if (!workerUrl) {
+        setStatus(
+          "Missing workerUrl (create config.json or pass ?api=https://cfjs.<subdomain>.workers.dev)",
+          "error",
+        );
+        retryBtn.hidden = true;
+        return;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const useProxy = params.get("mode") === "proxy";
+      const lookupUrl = `${workerUrl}/_u/${encodeURIComponent(key)}`;
+
+      frame.addEventListener("load", () => {
+        if (currentUrl && frame.getAttribute("src") !== "about:blank") {
+          frame.classList.add("ready");
+          hideStatus();
+        }
+      });
+
+      function scheduleNextPoll() {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(syncTunnel, POLL_MS);
+      }
+
+      async function syncTunnel() {
+        if (syncing) return;
+        syncing = true;
+        try {
+          const res = await fetch(lookupUrl, { cache: "no-store" });
+          if (res.status === 404) {
+            setStatus(`Tunnel "${key}" not found`, "error");
+            return;
+          }
+          if (!res.ok) {
+            setStatus(`Worker error (${res.status})`, "error");
+            return;
+          }
+          const ct = (res.headers.get("content-type") || "").toLowerCase();
+          if (!ct.includes("json")) {
+            setStatus("Unexpected non-JSON response from worker", "error");
+            return;
+          }
+          const data = await res.json();
+          const safeDataUrl = sanitizeHttpUrl(data?.url);
+          if (!safeDataUrl) {
+            setStatus("Invalid tunnel response", "error");
+            return;
+          }
+
+          if (safeDataUrl !== currentUrl) {
+            const isRotation = currentUrl !== null;
+            currentUrl = safeDataUrl;
+            setStatus(
+              isRotation ? "Tunnel updated, reloading…" : `Connecting to ${key}…`,
+              "loading",
+            );
+            const nextSrc = useProxy
+              ? `${workerUrl}/${encodeURIComponent(key)}`
+              : safeDataUrl;
+            frame.classList.remove("ready");
+            if (isRotation && useProxy) {
+              frame.src = "about:blank";
+              requestAnimationFrame(() => {
+                frame.src = nextSrc;
+              });
+            } else {
+              frame.src = nextSrc;
+            }
+          }
+        } catch {
+          if (!currentUrl) {
+            setStatus("Unable to reach worker API", "error");
+          }
+        } finally {
+          syncing = false;
+          scheduleNextPoll();
+        }
+      }
+
+      retryBtn.addEventListener("click", () => {
+        clearTimeout(pollTimer);
+        setStatus(`Connecting to ${key}…`, "loading");
+        syncTunnel();
+      });
+
+      await syncTunnel();
+    })();
+  </script>
+</body>
+</html>

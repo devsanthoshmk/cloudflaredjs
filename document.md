@@ -1,331 +1,227 @@
-# cloudflared-js — Module documentation
+# cloudflaredjs — Technical Architecture & Reference
 
-**Purpose:**
-This module starts a `cloudflared` tunnel that exposes a local `http://localhost:<port>` service and returns the dynamic `trycloudflare.com` URL produced by `cloudflared`. It includes an optional automatic fault-detection-and-update feature that will detect when the tunnel goes down, restart `cloudflared`, and call user-supplied callbacks.
-
----
-
-## Quick summary
-
-- **Exported function:** `createTunnel()`
-  Factory function that returns an isolated tunnel manager instance with `{ startCloudflared, killChild }` methods.
-
-- **`startCloudflared(options)`** starts a `cloudflared` process and resolves a `Promise` with the dynamic public URL (the `trycloudflare.com` link) once it appears in `cloudflared` stdout/stderr.
-
-- **Optional behavior:** when `autoFaultDetectionAndUpdate` is `true` and both `successCallback` and `faultCallback` are functions, the module will periodically check the dynamic URL and, on failure, restart `cloudflared` and call the callbacks.
-
-- **Important runtime requirements:**
-
-  - `cloudflared` binary must be installed and available in `PATH`.
-  - The module uses Node built-in `child_process`, `readline`, and `fs`.
-  - Uses closure-scoped state (encapsulated per tunnel instance) and process-level handlers (SIGINT, SIGTERM, exit, etc.).
-  - Requires Node.js 18+ for native `fetch` support.
+This document details the internal mechanics of `cloudflaredjs` (`main.js`, `index.d.ts`, `bin/cli.js`) and the optional edge proxy stack (`cloudflare/`).
 
 ---
 
-## Installation / prerequisites
+## 1. Runtime Architecture (`main.js`)
 
-1. Install `cloudflared` on the host machine and ensure it can be run by simply calling `cloudflared` from a shell (i.e., it's in `PATH`). See the official Cloudflare documentation for installation instructions for your OS.
-2. Use Node.js 18+ (required for native `fetch` API used in health checks).
-3. Install via npm: `npm install cloudflaredjs`
-4. Import this module in your code and call `createTunnel()` to get a tunnel instance.
+`createTunnel()` returns an isolated closure-scoped manager (`{ startCloudflared, killChild, getStatus }`). No mutable tunnel state is shared across instances.
 
----
+### 1.1 Process Spawning & Log Ingestion
 
-## API
+`spawnAndWaitForUrl()` spawns:
 
-### `createTunnel() : { startCloudflared, killChild }`
-
-Factory function that creates an isolated tunnel manager instance. Each instance maintains its own child process and configuration in a closure.
-
-**Returns:**
-
-- `startCloudflared` **(function)** — starts the tunnel
-- `killChild` **(function)** — stops the tunnel and cleans up
-
-### `startCloudflared(options) : Promise<string>`
-
-**Parameters (single `options` object):**
-
-- `port` **(number, required)** — the local port to forward, e.g. `3000`. The module will attempt to forward `http://localhost:<port>`.
-
-- `verbose` **(boolean, default `false`)** — when `true`, the module appends cloudflared stdout/stderr lines to `./cloudflaredjs.<port>.logs.txt` and prints additional runtime information to console.
-
-- `autoFaultDetectionAndUpdate` **(boolean, default `false`)** — when `true`, the module will start automatic monitoring/restart logic to detect a faulty tunnel and attempt to obtain a new link. **Note:** This is the correct spelling (previously misspelled as "autoFaultDetectionAndUptate").
-
-- `successCallback` **(function, default `() => {}`)** — a callback that is called with the new public link when a restart produces a new link. If `autoFaultDetectionAndUpdate` is enabled, this must be a function. Signature: `(url: string) => void`.
-
-- `faultCallback` **(function, required if auto-update enabled)** — a callback invoked when fault-detection exhausts its retry budget. Required when `autoFaultDetectionAndUpdate` is enabled. Signature: `() => void`.
-
-- `delay` **(number, default `8000`)** — interval in milliseconds between health checks of the tunnel URL when `autoFaultDetectionAndUpdate` is enabled.
-
-- `afterFaultRetries` **(number, default `10`)** — number of **consecutive** failed health checks allowed before giving up and calling `faultCallback`. **Note:** This is the correct spelling (previously misspelled as "afterFaultReties"). The code compares `args.afterFaultRetries < faultRetries` for termination.
-
-**Returns:**
-
-- On success, a `Promise` that resolves to the detected public `trycloudflare.com` URL string.
-- If `autoFaultDetectionAndUpdate` is set to `true` but either `successCallback` or `faultCallback` are not functions, the function immediately returns a rejected `Promise` with an `Error`.
-
-**Behavior detail:**
-
-- The module spawns `cloudflared tunnel --url http://localhost:<port>` with stdio pipes and parses `child.stdout` and `child.stderr` line-by-line using `readline.createInterface`.
-- It looks for the first HTTP(S) URL matching `/https?:\/\/[^\s)]+/i`. When the found URL ends with `trycloudflare.com`, it resolves the returned `Promise` with that URL.
-- Includes a safety check: if no URL is found within the first 11 lines of output, it rejects the promise and kills the child process.
-- Logs are written to `./cloudflaredjs.<port>.logs.txt` when `verbose` is enabled.
-
-### `killChild() : void`
-
-Stops the spawned cloudflared child process and clears all health check intervals.
-
-**Behavior:**
-
-- Idempotent (safe to call multiple times)
-- Clears the `retryInterval` if running
-- Kills the process using:
-  - `taskkill /PID <pid> /T /F` on Windows
-  - `process.kill(-pid, 'SIGTERM')` on Unix (kills process group)
-  - Falls back to `child.kill('SIGTERM')` if group kill fails
-- Sets internal `child` reference to `null`
-
----
-
-## Example usage
-
-### Basic usage
-
-```js
-import { createTunnel } from "cloudflaredjs";
-
-const tunnel1 = createTunnel();
-
-(async () => {
-  try {
-    const url = await tunnel1.startCloudflared({ port: 3000 });
-    console.log("Tunnel URL:", url);
-
-    // When done:
-    // tunnel1.killChild();
-  } catch (err) {
-    console.error("Failed to start cloudflared tunnel:", err);
-  }
-})();
+```text
+cloudflared tunnel --url http://localhost:<port> --no-autoupdate --output json [--protocol <mode>]
 ```
 
-### With automatic update + callbacks
+- On POSIX (`process.platform !== 'win32'`), `cloudflared` runs in its own process group (`detached: true`) so `terminateChildProcess()` can signal `-pid` (`SIGTERM`, escalating to `SIGKILL` after 2s via an `.unref()`ed timer).
+- On Windows, termination uses `taskkill /PID <pid> /T /F`.
+- Both `stdout` and `stderr` are read line-by-line via `readline.createInterface`.
+- Listening on `proc.on('close')` (rather than `'exit'`) ensures buffered output lines finish flushing before `lastErrorText` is inspected or recovery begins.
+- When `verbose: true`, raw lines append to `./cloudflaredjs.<port>.logs.txt`.
 
-```js
-import { createTunnel } from "cloudflaredjs";
+### 1.2 Log Classification Matrix (`parseLine` & `classifyLog`)
 
-const tunnel1 = createTunnel();
+`parseLine()` parses each line as JSON (extracting `level`, `message`, `error`, `hard_fail`, `protocol`, `suggested_protocol`, `originService`, `dest`, `type`, `connIndex`) and falls back to plain-text matching if JSON parsing fails.
 
-function gotNewLink(newLink) {
-  console.log("New cloudflared link:", newLink);
-  // e.g. update a remote config, notify client, update DNS, etc.
-}
+`classifyLog()` maps each entry to one of four kinds:
 
-function onFault() {
-  console.error("cloudflared auto-restart exceeded retry limit.");
-  // fallback behavior (alert operator, stop server, etc.)
-}
+| Classification | Matching Criteria | Runtime Effect |
+| --- | --- | --- |
+| **`healthy`** | `message === 'Registered tunnel connection'` or `'Switching to fallback protocol'` | Clears `transientTimer` & `transientErrorCount`; `Registered tunnel connection` also sets `hasRegisteredConnection = true` and calls `markTunnelHealthy()` (resetting `globalFaultRetries = 0`). |
+| **`ignore`** | Per-request proxy fields (`originService`, `dest`, `type === 'http'`); non-fatal `precheck` / `precheck complete`; or `IGNORED_ERROR_PATTERNS` (`Incoming request ended abruptly`, `context canceled`, `Unable to reach the origin service`, `ICMP proxy`, `failed to sufficiently increase receive buffer size`, `Cannot determine default origin certificate path`, `malformed HTTP response`, `x509:`, `remote error: tls:`). | Ignored so origin/client noise never causes false tunnel restarts. |
+| **`transient`** | `TRANSIENT_TUNNEL_PATTERNS` (`Retrying connection`, `Failed to dial`, `Serve tunnel error`, `Unable to establish connection`, `edge discovery: error looking up Cloudflare edge IPs`, `DialContext error`, `Failed to refresh DNS local resolver`, `timeout: handshake did not complete in time`) or JSON `level === 'error'`. | Increments `transientErrorCount`. Starts a 15s `transientTimer` to allow QUIC → HTTP/2 self-healing; escalates to `triggerRecovery()` if `transientErrorCount >= 5` or 15s elapses without a `healthy` signal. |
+| **`fatal`** | `level === 'fatal'`, `hard_fail === true` (including `precheck`), `IMMEDIATE_FATAL_PATTERNS` (`Unauthorized: Tunnel not found`, `Register tunnel error`, `Unregistered tunnel connection`, `no more connections active and exiting`, `failed to request quick Tunnel`, `quick tunnel provisioning failed`, `Tunnelstore request failed`, `Error unmarshaling QuickTunnel response`, `failed to unmarshal quick Tunnel`, `Too Many Requests`, `status 429`, `error code: 1015`, `Connection terminated`, `socket: too many open files`, `Connection already registered`), or lowercase `429`/quick-tunnel unmarshal fallbacks. | Fails startup immediately (eligible for `startupRetries` if retryable) or immediately invokes `triggerRecovery()` at runtime. |
 
-tunnel1
-  .startCloudflared({
-    port: 5500,
-    verbose: false,
-    autoFaultDetectionAndUpdate: true, // correct spelling
-    successCallback: gotNewLink,
-    faultCallback: onFault,
-    delay: 8000,
-    afterFaultRetries: 10, // correct spelling
-  })
-  .then((url) => {
-    console.log("Initial link:", url);
-  })
-  .catch((err) => {
-    console.error("Error:", err);
-  });
+### 1.3 Generation Guards & Tracked Sleeps
+
+- **`tunnelGeneration` counter:** Incremented at the start of `startCloudflared()`, inside `triggerRecovery()`, and inside `killChild()`. Every async continuation (`spawnAndWaitForUrl` resolve/catch, `/ready` fetch, `runPublicEdgeProbe`, `waitForInternet`, backoff sleep) compares its captured generation against `tunnelGeneration` and exits early if superseded or stopped.
+- **Tracked `sleep()`:** Every `sleep(ms)` registers a cancellation callback in `activeSleeps`. `killChild()` and `startCloudflared()` call `cancelPendingSleeps()` to unblock any pending backoff or network wait immediately without leaking timers.
+
+### 1.4 Sequential `/ready` Loop & Edge-Case Public Probing
+
+When `autoFaultDetectionAndUpdate: true`, `startHealthCheckLoop()` schedules non-overlapping checks via chained `setTimeout` (`.unref()`ed) every `Math.max(Number(delay) || 8000, 1000)` ms:
+
+1. **Metrics discovery:** When `cloudflared` logs `Starting metrics server on <host>:<port>/metrics`, `0.0.0.0:<port>` normalizes to `127.0.0.1:<port>` and `[::]:<port>` normalizes to `[::1]:<port>`.
+2. **Startup grace:** `/ready` and public fallback probes wait until `Registered tunnel connection` is logged or `12000`ms have passed since URL detection.
+3. **Local `/ready` check:** Fetches `${metricsBaseUrl}/ready` with a `3000`ms `AbortSignal.timeout`. Considered healthy if HTTP `200` and (`readyConnections` is absent or `> 0`). Sends zero traffic to `trycloudflare.com` or the local origin server.
+4. **Public fallback probe (`runPublicEdgeProbe`):** Runs `HEAD <tunnelUrl>` (`10000`ms timeout) only when:
+   - `/ready` fails twice consecutively (`consecutiveReadyFailures >= 2`), or
+   - no `metricsBaseUrl` was reported, or
+   - `publicCheckIntervalMs > 0` and at least `publicCheckIntervalMs` (default `60000`ms) elapsed since the last probe.
+5. **`isLocalPortOpen` disambiguation:**
+   - HTTP `530` (Error `1033`) → immediate `triggerRecovery()`.
+   - HTTP `502` or `503` → probes `127.0.0.1:<port>` and `::1:<port>` in parallel via `net.Socket` (`1500`ms timeout). Triggers recovery **only** if the local origin port is listening; otherwise keeps the tunnel alive.
+   - Network/fetch error → tolerates `3` consecutive failures if `/ready` was healthy, otherwise `1`.
+
+### 1.5 Network Wait & Bounded Exponential Backoff
+
+- **`waitForInternet()`:** Resolves `trycloudflare.com` via `node:dns/promises`. If offline, enters `'waiting-network'`, emits `network_down`, and polls DNS every `Math.max(Number(delay) || 8000, 2000)` ms without consuming `afterFaultRetries` or `startupRetries`. Emits `network_restored` on recovery.
+- **Runtime recovery backoff (`triggerRecovery`):**
+  - `baseWaitMs = Math.max(Number(delay) || 8000, 1000)`
+  - Rate-limited (`429`, `too many requests`, `tunnelstore request failed`, `error code: 1015`, `error unmarshaling quicktunnel response`): `exponent = min(globalFaultRetries, 4)`
+  - Standard faults: `exponent = min(max(0, globalFaultRetries - 1), 3)`
+  - Delay: `min(baseWaitMs * 2^exponent, 60000)` ms.
+  - Note: `markTunnelHealthy()` resets `globalFaultRetries = 0` once a rotated tunnel proves healthy.
+- **Startup retry backoff (`startCloudflared`):**
+  - Retries `isRetryableStartupError` (`429`/rate limits, `failed to request quick tunnel`, `failed to unmarshal quick tunnel`, startup timeout) up to `startupRetries` times (`min(3, afterFaultRetries)` by default when `autoFaultDetectionAndUpdate: true`, else `0`).
+  - Delay: `min(clamp(Number(delay) || 8000, 2000, 8000) * 2^attempt, 30000)` ms.
+
+---
+
+## 2. CLI Architecture (`bin/cli.js`)
+
+- Parses `--flag=value`, `--flag value`, bare `--publish`, `-p <port>`, `-h`/`--help`, `-v`/`--version`, `--verbose`, `--json`, `--stable`, and `--` positional separators.
+- Rejects unknown flags, values on boolean flags (`--json=false`, `--stable=true`), empty numeric strings (`--delay=`), invalid ports (`1`–`65535`), invalid `--publish` URLs (must be `http:`/`https:`), and `--key` without `--publish` or `--stable`.
+- **Publish defaults & key derivation:**
+  - `--stable`, bare `--publish`, and `--publish=default` resolve to `CFJS_PUBLISH_URL` (default `https://cfjs.sanpro.workers.dev`) and emit Pages links under `CFJS_PAGES_URL` (default `https://cfjs-dci.pages.dev`, overridable via `CFJS_PAGES_URL` or custom domain).
+  - When `--key` is omitted, `deriveDefaultKey(port)` generates `<cwd-basename>-<port>` sanitized to `^[a-zA-Z0-9_-]{1,64}$` (falling back to `cfjs-<port>` if invalid or reserved `_u`/`_health`). Explicit `--key` values undergo the same regex and reserved-key checks.
+- When `--json` is enabled, emits all tunnel lifecycle events plus `published` (`{ url, key, endpoint, proxyUrl, pagesUrl, status }`), `publish_error`, `exec_error`, `hook_error`, and `fatal` events as NDJSON to `stdout`, redirecting `--exec` child `stdout`/`stderr` to `stderr`.
+- Serializes `--publish` (`PUT <workerUrl>/_u/<key>`) and `--exec` hooks through `hookQueue` so initial and rotated URLs never race out of order.
+- Handles `SIGINT`/`SIGTERM` by terminating any active `--exec` child, calling `tunnel.killChild()`, and exiting with code `0`.
+
+---
+
+## 3. Cloudflare Worker Internals (`cloudflare/worker/`)
+
+### 3.1 D1 Schema (`cloudflare/schema.sql`)
+
+```sql
+CREATE TABLE IF NOT EXISTS tunnels (
+  key TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 ```
 
----
+### 3.2 Isolate Cache & Consistency
 
-## Implementation details / internal behavior
+- In-memory `Map` caches `{ url, updatedAt, expiresAt }` per isolate with `CACHE_TTL_MS = 3000`.
+- `PUT /_u/:key`, `POST /_u`, and legacy `GET /?key=<key>&url=<url>` immediately refresh the isolate cache entry (`upsertTunnel`).
+- `DELETE /_u/:key` and D1 read misses delete the key from the cache (`deleteTunnel` / `getTunnel`).
 
-- **Factory pattern:** `createTunnel()` returns an object with methods. Each instance maintains its own closure-scoped state (`child`, `args`, `retryInterval`, `cleaningUp`), allowing multiple independent tunnels.
+### 3.3 Validation & Auth
 
-- **Process spawn:** uses `spawn('cloudflared', ['tunnel', '--url', 'http://localhost:<port>'], { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })` and parses both stdout and stderr.
+- Keys must match `^[a-zA-Z0-9_-]{1,64}$` and cannot be reserved (`_u`, `_health`).
+- `normalizeHttpsUrl()` requires `https:`, rejects embedded `username`/`password`, and strips trailing slashes from the pathname.
+- When `env.API_TOKEN` is configured, `isAuthorized()` compares `Authorization: Bearer <token>` or `?token=<token>` using constant-time `timingSafeEqual`. Read routes (`GET /_u/:key`, `GET /?key=<key>`, and proxy requests) remain public.
 
-- **URL extraction:** uses regex `/https?:\/\/[^\s)]+/i` and further checks `trycloudflare.com` with `/trycloudflare\.com$/i`.
+### 3.4 Management Endpoints
 
-- **Safety mechanism:** Rejects the promise if no URL is found in the first 11 lines of output (uses a `counter` variable).
+- `GET /_health` → `{ ok: true, service: "cloudflaredjs-worker" }`
+- `GET /` (non-subdomain) → service endpoint directory JSON (or legacy `?key=` get/upsert)
+- `GET /_u/:key` → `{ key, url, updatedAt }` (`404` if missing)
+- `PUT /_u/:key` → upsert `{ url }` (`401` if `API_TOKEN` fails)
+- `POST /_u` → upsert `{ key, url }` (`401` if `API_TOKEN` fails)
+- `DELETE /_u/:key` → delete record (`401` if `API_TOKEN` fails, `404` if missing)
+- CORS preflight (`OPTIONS`) and `Access-Control-Allow-Origin: *` are applied on management responses.
 
-- **Logging:** if `verbose` is `true`, the module appends every parsed line to `./cloudflaredjs.<port>.logs.txt` using `fs.appendFile`.
+### 3.5 Reverse Proxy Routing, Redirects & WebSockets
 
-- **Auto-fault detection (`retryUpdate`):**
+`resolveTunnelForRequest()` resolves the target tunnel in priority order:
 
-  - When enabled, `retryUpdate()` awaits the initial URL promise.
-  - Sets a repeating `setInterval` (stored in closure-scoped `retryInterval`) that:
-    - Performs `fetch(link)` health check.
-    - Tracks `faultRetries` (consecutive failures) and `overallRetries` (total attempts).
-    - If response status is not `200`, it:
-      - Increments `faultRetries`
-      - Calls `killChild()`
-      - Starts new `cloudflared` via `startCloudflared({ ...args })`
-      - Calls `successCallback(newLink)` with the new URL
-      - Recursively calls `retryUpdate()` with the new promise
-    - If `faultRetries` exceeds `args.afterFaultRetries`:
-      - Clears the interval
-      - Calls `faultCallback()`
-      - Throws an error
-    - On successful 200 response, resets `faultRetries` to 0
+1. **Subdomain routing (`detectSubdomainKey`):** Matches `<key>.<BASE_DOMAIN>` when `env.BASE_DOMAIN` is set, or `<key>.*.*` (`>= 3` labels) on custom domains (explicitly ignoring `localhost`, IPv4 addresses, `.workers.dev`, and `.pages.dev`). Forwards full `url.pathname`.
+2. **Explicit path prefix (`/<key>` or `/<key>/...`):** Strips `/<key>` before forwarding upstream. When returning `text/html`, sets `Set-Cookie: __cfjs_key=<key>; Path=/; HttpOnly; SameSite=Lax`.
+3. **`Referer` fallback:** If a same-host `Referer` path starts with `/<key>`, routes root-relative assets (e.g. `/_next/...`, `/assets/...`) to that tunnel.
+4. **Cookie fallback:** Uses `__cfjs_key` cookie when present. `stripProxyCookie()` removes `__cfjs_key` before sending `Cookie` to the upstream origin so upstream sessions are untouched.
 
-- **Cleanup (`killChild`):**
-  - Uses a `cleaningUp` latch to prevent concurrent kill attempts
-  - Always clears `retryInterval` first
-  - Platform-specific process termination:
-    - Windows: `taskkill /PID <pid> /T /F`
-    - Unix: `process.kill(-pid, 'SIGTERM')` (process group)
-    - Fallback: `child.kill('SIGTERM')`
+`proxyRequest()` forwards with:
 
----
-
-## Known issues, caveats & best practices
-
-1. **Multiple tunnel instances:**
-
-   - ✅ The factory pattern now supports multiple concurrent tunnels properly
-   - Each `createTunnel()` call creates an isolated instance
-   - No global state conflicts
-
-2. **Cloudflare rate limits:**
-
-   - **Do not** create more than 3–4 simultaneous tunnels
-   - **Do not** restart tunnels in rapid succession
-   - Excessive use may result in temporary IP blocking (10–15 minutes)
-
-3. **`fetch` API requirement:**
-
-   - Requires Node.js 18+ for native `fetch` support
-   - For older Node versions, install `node-fetch` polyfill
-
-4. **No explicit fetch timeouts:**
-
-   - The `fetch(link)` call has no timeout configuration
-   - Hanging requests could delay health check intervals
-   - Consider wrapping with `AbortController` and timeout
-
-5. **11-line safety check:**
-
-   - The module rejects if no URL found in first 11 output lines
-   - If `cloudflared` is slow to start, this might trigger prematurely
-   - Consider making this configurable
-
-6. **Health check behavior:**
-
-   - Only checks for HTTP 200 status
-   - Any non-200 response (including redirects, 404, 500) triggers restart
-   - Consider customizable success criteria
-
-7. **Consecutive vs total retries:**
-
-   - `afterFaultRetries` counts **consecutive** failures only
-   - Resets to 0 on any successful check
-   - Total attempts tracked separately in `overallRetries`
-
-8. **Log file management:**
-   - Creates `./cloudflaredjs.<port>.logs.txt` per tunnel
-   - No automatic rotation or size limits
-   - Consider implementing log rotation for production use
+- `Host` set to the upstream `trycloudflare.com` host, plus `X-Forwarded-Host` and `X-Forwarded-Proto`.
+- `redirect: "manual"` with `rewriteLocation()`:
+  - Rewrites root-relative redirects (`/login` → `/<key>/login` in path-prefix mode, unchanged in subdomain mode).
+  - Rewrites absolute (`http:`/`https:`) and protocol-relative (`//...`) redirects matching the upstream `trycloudflare.com` host back to `requestUrl.origin` (stripping any `tunnel.url` base path).
+  - Leaves external OAuth/third-party URLs and relative paths (`step2`) untouched.
+- `101` Switching Protocols / WebSockets: returns `upstreamRes` directly whenever `upstreamRes.status === 101 || upstreamRes.webSocket` before header cloning or body wrapping, preserving WebSocket/HMR upgrades.
+- Null-body safety: cancels upstream body and passes `null` for `204`, `205`, `304`, and `HEAD` requests to avoid `Response` constructor errors.
 
 ---
 
-## Type definitions
+## 4. Cloudflare Pages Internals (`cloudflare/pages/index.html`)
+
+- **Project configuration:** `cloudflare/pages/wrangler.jsonc` sets `name: "cfjs"` (serving at `https://cfjs-dci.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), and `cloudflare/scripts/deploy.mjs` falls back to `CF_PAGES_PROJECT || pagesConfig.name || "cfjs"`.
+- **Key resolution (`resolveKey`):** `?k=` or `?key=` query param → `#<key>` hash → first pathname segment (ignoring `index.html`).
+- **Worker URL resolution (`resolveWorkerUrl`):** `?api=<url>` query param → `fetch("/config.json", { cache: "no-store" })` guarded by `content-type.includes("json")` (so SPA HTML fallbacks never throw JSON parse errors) → built-in `https://cfjs.sanpro.workers.dev` fallback.
+- **Polling (`syncTunnel`):** Polls `GET <workerUrl>/_u/<key>` every `10000` ms using a `syncing` re-entrancy guard and `finally` rescheduling (`scheduleNextPoll()`).
+- **Safe URL & reload:** Validates `data.url` via `sanitizeHttpUrl()` (`http:`/`https:`, no credentials). In `?mode=proxy`, loads `<workerUrl>/<key>`; on URL rotation in proxy mode, resets `frame.src = "about:blank"` and reassigns on `requestAnimationFrame` to force a fresh iframe load.
+
+---
+
+## 5. TypeScript Definitions (`index.d.ts`)
 
 ```ts
-type TunnelInstance = {
-  startCloudflared: (options: StartOptions) => Promise<string>;
-  killChild: () => void;
-};
+export type TunnelProtocol = 'auto' | 'quic' | 'http2';
 
-type StartOptions = {
+export type TunnelState =
+  | 'idle'
+  | 'starting'
+  | 'running'
+  | 'reconnecting'
+  | 'waiting-network'
+  | 'failed'
+  | 'stopped';
+
+export type TunnelEventType =
+  | 'started'
+  | 'url_updated'
+  | 'error'
+  | 'fault'
+  | 'network_down'
+  | 'network_restored'
+  | 'stopped';
+
+export interface TunnelFaultInfo {
+  message: string;
+  retries: number;
+}
+
+export interface TunnelEvent {
+  type: TunnelEventType;
+  time: string;
+  port: number | null;
+  url: string | null;
+  previousUrl: string | null;
+  status: TunnelState;
+  error?: string;
+  retries?: number;
+  startupAttempt?: number;
+}
+
+export interface TunnelStatus {
+  status: TunnelState;
+  port: number | null;
+  url: string | null;
+  previousUrl: string | null;
+  protocol: string | null;
+  lastError: string | null;
+  restartCount: number;
+  updatedAt: string | null;
+}
+
+export interface StartOptions {
   port: number;
   verbose?: boolean;
   autoFaultDetectionAndUpdate?: boolean;
-  successCallback?: (newLink: string) => void;
-  faultCallback?: () => void;
+  successCallback?: (url: string) => void;
+  faultCallback?: (info: TunnelFaultInfo) => void;
+  onEvent?: (event: TunnelEvent) => void;
   delay?: number;
   afterFaultRetries?: number;
-};
+  startupTimeoutMs?: number;
+  startupMaxLines?: number;
+  startupRetries?: number;
+  publicCheckIntervalMs?: number;
+  cloudflaredPath?: string;
+  protocol?: TunnelProtocol;
+}
+
+export interface TunnelInstance {
+  startCloudflared(options: StartOptions): Promise<string>;
+  killChild(): void;
+  getStatus(): TunnelStatus;
+}
 
 export function createTunnel(): TunnelInstance;
-```
-
----
-
-## Recommended improvements
-
-- ✅ **Fixed:** Option name typos corrected (`autoFaultDetectionAndUpdate`, `afterFaultRetries`)
-- ✅ **Fixed:** `successCallback` now defaults to a function, not a string
-- ✅ **Fixed:** Instance-based architecture eliminates global state issues
-- ✅ **Implemented:** Counter increments properly for 11-line safety check
-
-**Future enhancements:**
-
-- Add configurable fetch timeout with `AbortController`
-- Implement log rotation or streaming logger
-- Add TypeScript definitions file (`.d.ts`)
-- Add configurable success status codes (not just 200)
-- Add graceful shutdown delay before `killChild()`
-- Support custom `cloudflared` binary path
-- Add event emitter pattern for tunnel lifecycle events
-- Unit tests with mocked `cloudflared` output
-- Integration tests with real `cloudflared` (if available in CI)
-
----
-
-## Example README snippet
-
-````markdown
-# cloudflaredjs
-
-Start a `cloudflared` tunnel and obtain the dynamic `trycloudflare.com` link.
-
-## Requirements
-
-- `cloudflared` must be installed and in PATH
-- Node.js 18+ (for native fetch)
-
-## Installation
-
-```bash
-npm install cloudflaredjs
-```
-````
-
-## Usage
-
-```js
-import { createTunnel } from "cloudflaredjs";
-
-const tunnel = createTunnel();
-
-const url = await tunnel.startCloudflared({ port: 3000 });
-console.log("Tunnel URL:", url);
-
-// Stop when done
-tunnel.killChild();
-```
-
-## Auto-restart example
-
-```js
-const tunnel = createTunnel();
-
-await tunnel.startCloudflared({
-  port: 3000,
-  autoFaultDetectionAndUpdate: true,
-  successCallback: (url) => console.log("New URL:", url),
-  faultCallback: () => console.error("Tunnel failed permanently"),
-  delay: 8000,
-  afterFaultRetries: 10,
-});
 ```

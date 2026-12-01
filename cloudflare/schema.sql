@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS tunnels (
+  key TEXT PRIMARY KEY,
+  url TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

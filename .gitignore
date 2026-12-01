@@ -1,1 +1,4 @@
 *.logs.txt
+node_modules/
+.wrangler/
+cloudflare/pages/config.json

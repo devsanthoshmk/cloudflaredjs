@@ -1,0 +1,55 @@
+{
+  "name": "cloudflaredjs",
+  "version": "2.0.0",
+  "description": "Persistent Cloudflare Quick Tunnel (trycloudflare.com) manager for Node.js and Bun with automatic fault detection, URL rotation, health monitoring, and CLI tooling.",
+  "type": "module",
+  "license": "MIT",
+  "author": "devsanthoshmk <connectwithsanthoshmk@gmail.com>",
+  "main": "./main.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./main.js",
+      "default": "./main.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "cloudflaredjs": "./bin/cli.js",
+    "cfjs": "./bin/cli.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "main.js",
+    "index.d.ts",
+    "bin/",
+    "README.md",
+    "License"
+  ],
+  "keywords": [
+    "cloudflared",
+    "cloudflare-tunnel",
+    "quick-tunnel",
+    "trycloudflare",
+    "tunnel",
+    "localhost",
+    "reverse-proxy",
+    "cloudflare-workers",
+    "cloudflare-d1"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devsanthoshmk/cloudflaredjs.git"
+  },
+  "homepage": "https://github.com/devsanthoshmk/cloudflaredjs#readme",
+  "bugs": {
+    "url": "https://github.com/devsanthoshmk/cloudflaredjs/issues"
+  },
+  "scripts": {
+    "test": "node --test tests/cloudflaredjs.test.js cloudflare/tests/worker.test.js",
+    "lint": "node --check main.js bin/cli.js cloudflare/worker/src/index.js cloudflare/scripts/deploy.mjs"
+  }
+}
