@@ -3,18 +3,89 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tunnel</title>
+  <title>cloudflaredjs — Self-Healing Cloudflare Quick Tunnels, Vite Plugin &amp; Tiny Proxy</title>
+  <meta name="description" content="Persistent, self-healing Cloudflare Quick Tunnels (trycloudflare.com) for Node.js, Bun, and Vite with automatic URL rotation, stable Worker + D1 proxy URLs, and fullscreen Pages viewer.">
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://cfdjs.pages.dev/" />
+
+  <!-- Google Search Console: replace content or add google<token>.html in cloudflare/pages/ -->
+  <!-- <meta name="google-site-verification" content="YOUR_GSC_VERIFICATION_TOKEN" /> -->
+
+  <meta property="og:title" content="cloudflaredjs — Self-Healing Cloudflare Quick Tunnels, Vite Plugin &amp; Tiny Proxy" />
+  <meta property="og:description" content="Persistent Cloudflare Quick Tunnels with automatic rotation, cloudflaredjs/vite integration, and stable Worker + Pages URLs." />
+  <meta property="og:url" content="https://cfdjs.pages.dev/" />
+  <meta property="og:type" content="website" />
+
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="cloudflaredjs — Self-Healing Cloudflare Quick Tunnels, Vite Plugin &amp; Tiny Proxy" />
+  <meta name="twitter:description" content="Persistent Cloudflare Quick Tunnels with automatic rotation, cloudflaredjs/vite integration, and stable Worker + Pages URLs." />
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "cloudflaredjs",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "softwareVersion": "2.0.0",
+      "url": "https://cfdjs.pages.dev/",
+      "codeRepository": "https://github.com/devsanthoshmk/cloudflaredjs",
+      "license": "https://opensource.org/licenses/MIT",
+      "description": "Zero-dependency persistent Cloudflare Quick Tunnel (trycloudflare.com) manager for Node.js, Bun, and Vite with automatic fault detection, URL rotation, and Cloudflare Worker + D1 stable proxy routing."
+    }
+  </script>
+
   <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0b0d10;
+      --surface: #12161c;
+      --surface-2: #181e26;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #e6edf3;
+      --muted: #93a1b3;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --code-bg: #0d1117;
+      --danger: #ef4444;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --surface-2: #f0f3f7;
+        --border: rgba(15, 23, 42, 0.12);
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #2563eb;
+        --accent-hover: #1d4ed8;
+        --code-bg: #f1f5f9;
+        --danger: #dc2626;
+      }
+    }
+
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Full-viewport tunnel iframe mode */
+    body.tunnel-mode {
       width: 100vw;
       height: 100vh;
       overflow: hidden;
       background: #0b0d10;
       color: #e6edf3;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body.tunnel-mode #landing {
+      display: none;
     }
     #frame {
       position: fixed;
@@ -41,12 +112,16 @@
       border-radius: 999px;
       background: rgba(17, 22, 29, 0.88);
       border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e6edf3;
       backdrop-filter: blur(8px);
       font-size: 13px;
       line-height: 1.3;
       max-width: calc(100vw - 32px);
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
       transition: opacity 0.2s ease;
+    }
+    #status[hidden] {
+      display: none;
     }
     #status.hidden {
       opacity: 0;
@@ -95,10 +170,201 @@
     .pill-btn[hidden] {
       display: none;
     }
+
+    /* Minimal SEO Landing Page */
+    #landing {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 48px 20px 64px;
+    }
+    #landing[hidden] {
+      display: none;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(1.75rem, 4vw, 2.35rem);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 28px;
+      font-size: 1.05rem;
+      color: var(--muted);
+      max-width: 66ch;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 1.05rem;
+    }
+    .open-form {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .open-form input {
+      flex: 1 1 220px;
+      min-width: 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--code-bg);
+      color: var(--text);
+      font-size: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .open-form button {
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .open-form button:hover {
+      background: var(--accent-hover);
+    }
+    .form-hint {
+      margin: 8px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .form-hint.err {
+      color: var(--danger);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .mini {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .mini h3 {
+      margin: 0 0 6px;
+      font-size: 0.95rem;
+    }
+    .mini p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    pre {
+      margin: 8px 0 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.9em;
+    }
+    .links {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 14px;
+      margin-top: 8px;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
-  <div id="status" role="status" aria-live="polite">
+  <main id="landing">
+    <span class="badge">cloudflaredjs v2.0.0 · Node.js, Bun &amp; Vite</span>
+    <h1>Self-Healing Cloudflare Quick Tunnels</h1>
+    <p class="lead">
+      Persistent <code>trycloudflare.com</code> tunnels with automatic fault detection, URL rotation,
+      first-class <code>cloudflaredjs/vite</code> integration, a tiny reverse proxy on
+      <code>https://cfjs.sanpro.workers.dev/&lt;key&gt;</code>, and this auto-updating viewer at
+      <code>https://cfdjs.pages.dev/&lt;key&gt;</code>.
+    </p>
+
+    <section class="card" aria-labelledby="open-heading">
+      <h2 id="open-heading">Open a Live Tunnel</h2>
+      <form id="openForm" class="open-form" novalidate>
+        <input
+          id="keyInput"
+          type="text"
+          name="key"
+          placeholder="Enter tunnel key (e.g. myapp-3000)"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Tunnel key"
+        >
+        <button type="submit">Open Tunnel</button>
+      </form>
+      <p id="openHint" class="form-hint">
+        Opens <code>/&lt;key&gt;</code> (also supports <code>?k=&lt;key&gt;</code>, <code>#&lt;key&gt;</code>, and <code>?mode=proxy</code>).
+      </p>
+    </section>
+
+    <section class="card" aria-labelledby="install-heading">
+      <h2 id="install-heading">Quick Install &amp; Run</h2>
+      <pre><code>npm install github:devsanthoshmk/cloudflaredjs
+npx github:devsanthoshmk/cloudflaredjs start 3000 --stable</code></pre>
+      <p class="form-hint">
+        Or add <code>cloudflaredTunnel({ stable: true })</code> from <code>cloudflaredjs/vite</code> to <code>vite.config.js</code>.
+      </p>
+    </section>
+
+    <section class="grid" aria-label="Features">
+      <article class="mini">
+        <h3>Auto-Rotating Quick Tunnels</h3>
+        <p>Monitors cloudflared JSON logs, handles QUIC/HTTP2 fallback, and restarts cleanly on dropped tunnels.</p>
+      </article>
+      <article class="mini">
+        <h3>Tiny Edge Proxy</h3>
+        <p>Routes <code>cfjs.sanpro.workers.dev/&lt;key&gt;</code> via Cloudflare Workers + D1 with redirect and WebSocket support.</p>
+      </article>
+      <article class="mini">
+        <h3>Vite Plugin (<code>cloudflaredjs/vite</code>)</h3>
+        <p>Auto-configures <code>allowedHosts</code>, HMR <code>clientPort: 443</code>, and tears down cleanly on close.</p>
+      </article>
+    </section>
+
+    <footer class="links">
+      <a href="https://github.com/devsanthoshmk/cloudflaredjs" rel="noopener">GitHub Repository</a>
+      <a href="https://github.com/devsanthoshmk/cloudflaredjs/releases/tag/v2.0.0" rel="noopener">Release v2.0.0</a>
+      <a href="https://cfjs.sanpro.workers.dev/_health" rel="noopener">Worker Health</a>
+    </footer>
+  </main>
+
+  <div id="status" role="status" aria-live="polite" hidden>
     <span id="dot" class="dot"></span>
     <span id="msg">Connecting…</span>
     <button id="retryBtn" class="pill-btn" type="button" hidden>Retry</button>
@@ -115,6 +381,12 @@
     (async () => {
       const POLL_MS = 10000;
       const KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+      const RESERVED_KEYS = new Set(["_u", "_health"]);
+
+      const landingEl = document.getElementById("landing");
+      const openForm = document.getElementById("openForm");
+      const keyInput = document.getElementById("keyInput");
+      const openHint = document.getElementById("openHint");
 
       const frame = document.getElementById("frame");
       const statusEl = document.getElementById("status");
@@ -133,6 +405,7 @@
         dotEl.className = "dot" + (state === "error" ? " error" : state === "ok" ? " ok" : "");
         retryBtn.hidden = state !== "error";
         copyBtn.hidden = !currentUrl;
+        statusEl.hidden = false;
         statusEl.classList.remove("hidden");
       }
 
@@ -155,13 +428,22 @@
       function resolveKey() {
         const params = new URLSearchParams(window.location.search);
         const fromQuery = params.get("k") || params.get("key");
-        if (fromQuery && KEY_RE.test(fromQuery)) return fromQuery;
+        if (fromQuery && KEY_RE.test(fromQuery) && !RESERVED_KEYS.has(fromQuery)) {
+          return fromQuery;
+        }
 
         const hash = window.location.hash.replace(/^#\/?/, "").trim();
-        if (hash && KEY_RE.test(hash)) return hash;
+        if (hash && KEY_RE.test(hash) && !RESERVED_KEYS.has(hash)) {
+          return hash;
+        }
 
         const pathSeg = window.location.pathname.split("/").filter(Boolean)[0];
-        if (pathSeg && pathSeg !== "index.html" && KEY_RE.test(pathSeg)) {
+        if (
+          pathSeg &&
+          pathSeg !== "index.html" &&
+          KEY_RE.test(pathSeg) &&
+          !RESERVED_KEYS.has(pathSeg)
+        ) {
           return pathSeg;
         }
         return null;
@@ -186,6 +468,29 @@
         return "https://cfjs.sanpro.workers.dev";
       }
 
+      const key = resolveKey();
+      if (!key) {
+        landingEl.hidden = false;
+        statusEl.hidden = true;
+        openForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const entered = keyInput.value.trim();
+          if (!entered || !KEY_RE.test(entered) || RESERVED_KEYS.has(entered)) {
+            openHint.textContent = "Enter 1-64 characters matching [a-zA-Z0-9_-] (not _u or _health).";
+            openHint.classList.add("err");
+            keyInput.focus();
+            return;
+          }
+          window.location.assign(`/${encodeURIComponent(entered)}`);
+        });
+        return;
+      }
+
+      // Key present: hide landing immediately and enter seamless full-viewport tunnel mode
+      document.body.classList.add("tunnel-mode");
+      landingEl.hidden = true;
+      setStatus(`Connecting to ${key}…`, "loading");
+
       copyBtn.addEventListener("click", async () => {
         const target = currentUrl || window.location.href;
         try {
@@ -207,13 +512,6 @@
           copyBtn.textContent = "Copy link";
         }, 1500);
       });
-
-      const key = resolveKey();
-      if (!key) {
-        setStatus("Missing tunnel key (use /<key>, ?k=<key>, or #<key>)", "error");
-        retryBtn.hidden = true;
-        return;
-      }
 
       const workerUrl = await resolveWorkerUrl();
       if (!workerUrl) {

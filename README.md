@@ -428,8 +428,10 @@ Stores `<key> -> https://<random>.trycloudflare.com` in Cloudflare D1 with a 3-s
 
 ### 2. Pages Seamless `<iframe>` Viewer (`cloudflare/pages/index.html`)
 
-Deployed under Pages project **`cfdjs`** (serving at `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), a single static HTML file polls `GET <workerUrl>/_u/<key>` every 10 seconds, auto-loads your tunnel fullscreen, and reloads cleanly if the URL rotates. When neither `?api=` nor `/config.json` is present, it automatically falls back to `https://cfjs.sanpro.workers.dev`.
+Deployed under Pages project **`cfdjs`** (serving at `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), a single static HTML file serves both the root landing page and the fullscreen tunnel viewer:
 
+- **Root landing page (`https://cfdjs.pages.dev/`):** Visiting with no key displays an SEO landing page and quick-open key bar, backed by `cloudflare/pages/robots.txt`, `cloudflare/pages/sitemap.xml`, and `SoftwareApplication` JSON-LD.
+- **Fullscreen tunnel viewer:** When a key is present, polls `GET <workerUrl>/_u/<key>` every 10 seconds, loads your tunnel fullscreen, and reloads cleanly if the URL rotates. When neither `?api=` nor `/config.json` is present, it automatically falls back to `https://cfjs.sanpro.workers.dev`.
 - **Supported URL formats:**
   - Path: `https://cfdjs.pages.dev/<key>`
   - Query: `https://cfdjs.pages.dev/?k=<key>` or `?key=<key>`
@@ -437,6 +439,7 @@ Deployed under Pages project **`cfdjs`** (serving at `https://cfdjs.pages.dev`, 
 - **Query options:**
   - `?mode=proxy` — Points the `<iframe>` at `<workerUrl>/<key>` instead of the raw `trycloudflare.com` domain (forces a fresh iframe reload via `about:blank` on rotation).
   - `?api=<workerUrl>` — Overrides `/config.json` and the default Worker URL dynamically.
+- **Google Search Console verification:** Either uncomment and replace `<meta name="google-site-verification" content="YOUR_GSC_VERIFICATION_TOKEN" />` in `cloudflare/pages/index.html` (or place the `google*.html` verification file inside `cloudflare/pages/`), redeploy (`WRANGLER_ACC=connectwithsanthoshmk@gmail.com node cloudflare/scripts/deploy.mjs --skip-worker` or `node cloudflare/scripts/deploy.mjs`), and submit `https://cfdjs.pages.dev/sitemap.xml`.
 
 ### 3. Deploy to Cloudflare
 

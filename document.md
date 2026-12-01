@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS tunnels (
 ## 4. Cloudflare Pages Internals (`cloudflare/pages/index.html`)
 
 - **Project configuration:** `cloudflare/pages/wrangler.jsonc` sets `name: "cfdjs"` (serving at `https://cfdjs.pages.dev`, overridable via `CFJS_PAGES_URL` or a custom domain), and `cloudflare/scripts/deploy.mjs` falls back to `CF_PAGES_PROJECT || pagesConfig.name || "cfdjs"`.
-- **Key resolution (`resolveKey`):** `?k=` or `?key=` query param → `#<key>` hash → first pathname segment (ignoring `index.html`).
+- **Dual view (`/` landing vs `body.tunnel-mode`):** When `resolveKey()` returns `null`, `index.html` renders the `#landing` SEO page (with canonical/OG/Twitter tags, `SoftwareApplication` JSON-LD, and a quick-open key form) alongside `robots.txt`, `sitemap.xml`, and a commented `<meta name="google-site-verification" content="YOUR_GSC_VERIFICATION_TOKEN" />` placeholder. When a valid key is present, it adds `body.tunnel-mode`, hides `#landing`, and activates the fullscreen `<iframe>` viewer.
+- **Key resolution (`resolveKey`):** `?k=` or `?key=` query param → `#<key>` hash → first pathname segment (ignoring `index.html`), rejecting `_u` and `_health`.
 - **Worker URL resolution (`resolveWorkerUrl`):** `?api=<url>` query param → `fetch("/config.json", { cache: "no-store" })` guarded by `content-type.includes("json")` (so SPA HTML fallbacks never throw JSON parse errors) → built-in `https://cfjs.sanpro.workers.dev` fallback.
 - **Polling (`syncTunnel`):** Polls `GET <workerUrl>/_u/<key>` every `10000` ms using a `syncing` re-entrancy guard and `finally` rescheduling (`scheduleNextPoll()`).
 - **Safe URL & reload:** Validates `data.url` via `sanitizeHttpUrl()` (`http:`/`https:`, no credentials). In `?mode=proxy`, loads `<workerUrl>/<key>`; on URL rotation in proxy mode, resets `frame.src = "about:blank"` and reassigns on `requestAnimationFrame` to force a fresh iframe load.

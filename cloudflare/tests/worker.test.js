@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import worker, { _clearCache } from "../worker/src/index.js";
 import { assertExpectedAccount } from "../scripts/deploy.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PAGES_DIR = path.resolve(__dirname, "..", "pages");
 
 function createMockD1() {
   const rows = new Map();
@@ -930,4 +936,57 @@ test("deploy script account guard handles OAuth, CLOUDFLARE_API_TOKEN mode, and 
       ),
     /blocked Cloudflare account/i,
   );
+});
+
+test("cloudflare/pages preserves iframe viewer, SEO landing page, robots.txt, and sitemap.xml", () => {
+  const html = fs.readFileSync(path.join(PAGES_DIR, "index.html"), "utf8");
+  const robots = fs.readFileSync(path.join(PAGES_DIR, "robots.txt"), "utf8");
+  const sitemap = fs.readFileSync(path.join(PAGES_DIR, "sitemap.xml"), "utf8");
+
+  // Preserve core iframe & URL resolution helpers
+  for (const token of [
+    'id="frame"',
+    'id="status"',
+    'id="retryBtn"',
+    'id="copyBtn"',
+    "function resolveKey()",
+    "function resolveWorkerUrl()",
+    "function sanitizeHttpUrl(",
+    "https://cfjs.sanpro.workers.dev",
+    'params.get("mode") === "proxy"',
+    "tunnel-mode",
+  ]) {
+    assert.ok(html.includes(token), `Expected index.html to include ${token}`);
+  }
+
+  // XSS-safe: never assigns innerHTML
+  assert.equal(html.includes("innerHTML"), false);
+
+  // SEO landing & metadata
+  assert.ok(html.includes('id="landing"'));
+  assert.ok(html.includes('id="openForm"'));
+  assert.ok(html.includes('<link rel="canonical" href="https://cfdjs.pages.dev/" />'));
+  assert.ok(html.includes('<meta name="robots" content="index, follow" />'));
+  assert.ok(html.includes('property="og:title"'));
+  assert.ok(html.includes('name="twitter:card"'));
+  assert.ok(html.includes("YOUR_GSC_VERIFICATION_TOKEN"));
+  assert.ok(html.includes("https://github.com/devsanthoshmk/cloudflaredjs/releases/tag/v2.0.0"));
+
+  // Valid JSON-LD SoftwareApplication schema
+  const ldMatch = html.match(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+  );
+  assert.ok(ldMatch, "Expected JSON-LD script block");
+  const ldJson = JSON.parse(ldMatch[1]);
+  assert.equal(ldJson["@type"], "SoftwareApplication");
+  assert.equal(ldJson.codeRepository, "https://github.com/devsanthoshmk/cloudflaredjs");
+  assert.equal(ldJson.url, "https://cfdjs.pages.dev/");
+
+  // robots.txt & sitemap.xml
+  assert.match(robots, /User-agent:\s*\*/);
+  assert.match(robots, /Allow:\s*\//);
+  assert.match(robots, /Sitemap:\s*https:\/\/cfdjs\.pages\.dev\/sitemap\.xml/);
+
+  assert.match(sitemap, /<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(sitemap, /<loc>https:\/\/cfdjs\.pages\.dev\/<\/loc>/);
 });
