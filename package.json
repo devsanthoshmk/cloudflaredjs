@@ -21,8 +21,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "cloudflaredjs": "./bin/cli.js",
-    "cfjs": "./bin/cli.js"
+    "cloudflaredjs": "bin/cli.js",
+    "cfjs": "bin/cli.js"
   },
   "engines": {
     "node": ">=18.0.0"
