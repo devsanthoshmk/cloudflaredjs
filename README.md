@@ -1,16 +1,19 @@
 # cloudflaredjs
 
-**Self-healing Cloudflare Quick Tunnel (`trycloudflare.com`) manager, CLI, and tiny Cloudflare Workers + D1 + Pages reverse-proxy stack for Node.js and Bun.**
+**Self-healing Cloudflare Quick Tunnel (`trycloudflare.com`) manager, open-source ngrok alternative, and tiny Cloudflare Workers reverse proxy.**
 
-Expose `localhost` over HTTPS with automatic fault detection, URL rotation, WebSocket/HMR support, and an optional stable public URL—without paying for a fixed tunnel or spamming Cloudflare with polling checks.
+Expose any local server on `localhost:<port>` over HTTPS—**Rust, C/C++, Spring Boot, Go, Python, PHP, Ruby, .NET, Node.js, Bun, Next.js, or Vite**—with automatic fault detection, URL rotation, WebSocket support, and an optional persistent public URL, with zero code changes to your app.
+
+---
 
 ## What It Does
 
-`cloudflaredjs` wraps the official `cloudflared` binary (`--output json`) to turn ephemeral `https://<random>.trycloudflare.com` Quick Tunnels into reliable development and preview endpoints:
+`cloudflaredjs` wraps the official `cloudflared` binary (`--output json`) to turn ephemeral `https://<random>.trycloudflare.com` Quick Tunnels into reliable, self-healing endpoints:
 
-- **Programmatic API & TypeScript types** (`main.js`, `index.d.ts`) for Node.js 18+ and Bun.
-- **Zero-dependency CLI** (`cloudflaredjs` / `cfjs`) with NDJSON event streaming (`--json`), `--exec` hooks, and `--publish` integration.
-- **Optional Cloudflare Edge Stack** (`cloudflare/`): a tiny **Cloudflare Workers + D1** reverse proxy (`https://<worker>/<key>` or `<key>.<custom-domain>`) and a **Cloudflare Pages** auto-reloading `<iframe>` viewer (`/<key>`).
+- **Universal CLI (`cloudflaredjs` / `cfjs`):** Works with any language or HTTP server listening on `localhost:<port>`, with NDJSON event streaming (`--json`), `--exec` hooks, and `--stable` / `--publish` support.
+- **Programmatic SDK & TypeScript types (`main.js`, `index.d.ts`):** Embeddable tunnel manager for Node.js 18+ and Bun.
+- **Optional Cloudflare Edge Stack (`cloudflare/`):** A tiny **Cloudflare Workers + D1** reverse proxy (`https://<worker>/<key>` or `<key>.<custom-domain>`) and a **Cloudflare Pages** auto-reloading `<iframe>` viewer (`/<key>`).
+- **Optional Vite Plugin (`cloudflaredjs/vite`):** Convenience plugin that handles Vite's `allowedHosts` and HTTPS HMR in one terminal.
 
 ## Why Quick Tunnels Fail (and How `cloudflaredjs` Solves It)
 
@@ -18,18 +21,18 @@ Raw `cloudflared tunnel --url http://localhost:3000` sessions break in real-worl
 
 | Real-World Problem | How `cloudflaredjs` Solves It |
 | --- | --- |
-| **Ephemeral random URLs** change on every restart | Rotates cleanly, emits `url_updated`, runs `--exec` / `successCallback(url)`, and optionally publishes to D1 via `--publish`. |
+| **Ephemeral random URLs** change on every restart | Rotates cleanly, emits `url_updated`, runs `--exec` / `successCallback(url)`, and optionally publishes to D1 via `--stable` / `--publish`. |
 | **Rate limits (`429`, `1015`, `Tunnelstore request failed`)** | Retries transient startup failures (`startupRetries`), backs off exponentially (`max 60s`), and avoids aggressive polling. |
 | **QUIC blocked on UDP 7844** (corporate/restrictive networks) | Tolerates transient dial errors for 15s so `cloudflared` can switch `quic` → `http2` automatically, or lets you force `--protocol http2`. |
 | **Silent drops & invalidated tunnels** (`Unauthorized: Tunnel not found`, `Connection terminated`) | Parses `cloudflared --output json` logs in real time for immediate fatal signals instead of waiting for slow HTTP timeouts. |
-| **`530` (1033) vs `502`/`503` origin confusion** | Distinguishes dead tunnels (`530` or `502`/`503` while `localhost:<port>` is open on IPv4/IPv6) from your local dev server simply being stopped. |
+| **`530` (1033) vs `502`/`503` origin confusion** | Distinguishes dead tunnels (`530` or `502`/`503` while `localhost:<port>` is open on IPv4/IPv6) from your local server simply being stopped. |
 | **Polling spam & race conditions** | Uses local `http://127.0.0.1:<metricsPort>/ready` checks (zero `trycloudflare.com` traffic), rare `60s` public `HEAD` fallbacks, and `tunnelGeneration` guards so stale async probes never trigger double restarts. |
 
 ---
 
 ## Prerequisites
 
-- **Node.js `>= 18.0.0`** or **Bun** (`npm`, `pnpm`, and `bun` supported)
+- **Node.js `>= 18.0.0`** or **Bun** (`npm`, `pnpm`, and `bun` supported) to run the `cloudflaredjs` CLI/SDK (your app itself can be written in any language)
 - [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation) installed and available on `PATH` (or passed via `--bin` / `cloudflaredPath`)
 
 Verify your environment at any time:
@@ -41,9 +44,59 @@ npx github:devsanthoshmk/cloudflaredjs check
 
 ---
 
-## Installation & Quick Start
+## Installation & Quick Start (Any Language or Framework)
 
-### Install as a dependency (GitHub — available now)
+### Run directly via CLI (no install required)
+
+Point `cloudflaredjs` at any port—no SDK import or app modification needed:
+
+```bash
+# Direct trycloudflare.com URL (100% local, no external registry):
+npx github:devsanthoshmk/cloudflaredjs start 8080
+
+# Or with a persistent URL (--stable publishes only key, URL, and timestamp):
+npx github:devsanthoshmk/cloudflaredjs start 8080 --stable
+
+# pnpm / bun equivalents:
+pnpm dlx github:devsanthoshmk/cloudflaredjs start 8080 --stable
+bunx github:devsanthoshmk/cloudflaredjs start 8080 --stable
+```
+
+> Once published to npm, replace `github:devsanthoshmk/cloudflaredjs` with `cloudflaredjs`.
+
+### Multi-Stack Examples
+
+Start your server as usual in Terminal 1, then expose its port in Terminal 2:
+
+```bash
+# Java / Spring Boot (:8080)
+./mvnw spring-boot:run
+npx github:devsanthoshmk/cloudflaredjs start 8080 --stable --key spring-api
+
+# Rust (Axum / Actix / Rocket on :8000)
+cargo run
+npx github:devsanthoshmk/cloudflaredjs start 8000 --stable --key rust-api
+
+# Go (net/http / Gin / Fiber on :8080)
+go run .
+npx github:devsanthoshmk/cloudflaredjs start 8080 --stable --key go-api
+
+# Python (FastAPI / Django / Flask on :8000)
+uvicorn main:app --port 8000
+npx github:devsanthoshmk/cloudflaredjs start 8000 --stable --key py-app
+
+# C / C++ HTTP server (:9000)
+./build/server --port 9000
+npx github:devsanthoshmk/cloudflaredjs start 9000 --stable --key cpp-svc
+
+# Next.js / Node.js / Bun (:3000) or Vite (:5173)
+npm run dev
+npx github:devsanthoshmk/cloudflaredjs start 3000 --stable --key web-app
+```
+
+`--stable` (or bare `--publish`) publishes your live URL to `https://cfjs.sanpro.workers.dev/<key>` (tiny reverse proxy) and `https://cfdjs.pages.dev/<key>` (auto-reloading iframe), auto-deriving `<cwd-basename>-<port>` if `--key` is omitted.
+
+### Install as a dependency
 
 ```bash
 # npm
@@ -56,34 +109,7 @@ pnpm add github:devsanthoshmk/cloudflaredjs
 bun add github:devsanthoshmk/cloudflaredjs
 ```
 
-> Once published to the npm registry, you can also install directly with `npm install cloudflaredjs` (or `pnpm add cloudflaredjs` / `bun add cloudflaredjs`).
-
-### Run directly via CLI (no install required)
-
-```bash
-# npm
-npx github:devsanthoshmk/cloudflaredjs start 3000
-# or once published to npm: npx cloudflaredjs start 3000
-
-# pnpm
-pnpm dlx github:devsanthoshmk/cloudflaredjs start 3000
-# or once published to npm: pnpm dlx cloudflaredjs start 3000
-
-# bun
-bunx github:devsanthoshmk/cloudflaredjs start 3000
-# or once published to npm: bunx cloudflaredjs start 3000
-```
-
-Both `cloudflaredjs` and the short alias `cfjs` are installed as binaries.
-
-### Zero-config stable URL (one-liner)
-
-```bash
-# Publishes to https://cfjs.sanpro.workers.dev and https://cfdjs.pages.dev/<dir>-3000
-npx github:devsanthoshmk/cloudflaredjs start 3000 --stable
-# Equivalent bare --publish (or `npx cloudflaredjs start 3000 --stable` once published to npm):
-npx github:devsanthoshmk/cloudflaredjs start 3000 --publish
-```
+> Once published to the npm registry, you can install directly with `npm install cloudflaredjs` (or `pnpm add cloudflaredjs` / `bun add cloudflaredjs`). Both `cloudflaredjs` and the short alias `cfjs` are installed as binaries.
 
 ### Custom Worker & key
 
@@ -97,9 +123,22 @@ npx github:devsanthoshmk/cloudflaredjs start 3000 \
 
 ---
 
-## Using with Vite Dev Server
+## Data Privacy & Self-Hosting
 
-### Option 1: Zero-config Vite plugin (recommended, single terminal)
+`cloudflaredjs` is built for minimal footprint and zero lock-in:
+
+- **Minimal stored state:** When `--stable` (or default `--publish`) is used, the default registry (`https://cfjs.sanpro.workers.dev`) stores **only three fields** in Cloudflare D1: the tunnel `key`, the active `trycloudflare.com` `url`, and the `updated_at` timestamp.
+- **No traffic inspection or logging:** No request bodies, headers, cookies, credentials, source code, or traffic logs are stored or logged. Proxy requests stream directly through to your tunnel in flight (`__cfjs_key` is only a stateless `HttpOnly` browser routing cookie set on path-prefix HTML loads and stripped before forwarding upstream).
+- **100% local mode:** Omit `--stable` and `--publish` to run directly against `cloudflared` → `trycloudflare.com` with zero calls to any registry.
+- **Bring your own infrastructure:** Point to your own Worker and Pages deployment anytime with `--publish https://your-worker.workers.dev` (or `CFJS_PUBLISH_URL` / `CFJS_PAGES_URL`), or deploy the included [`cloudflare/`](cloudflare/) stack to your own Cloudflare account in one command (`node cloudflare/scripts/deploy.mjs`) with optional `API_TOKEN` write protection.
+
+---
+
+## Optional Vite Integration (`cloudflaredjs/vite`)
+
+Unlike standard HTTP servers, Vite 5.4+ / 6+ blocks unknown `Host` headers (`403 Blocked request`) and defaults HMR WebSockets to the local port (`:5173`). `cloudflaredjs/vite` is an optional plugin that automates those Vite settings for a single-terminal workflow.
+
+### Option 1: Zero-config Vite plugin (single terminal)
 
 Install `cloudflaredjs` (`npm install -D github:devsanthoshmk/cloudflaredjs`), then add `cloudflaredTunnel` from `cloudflaredjs/vite` to `vite.config.js` / `vite.config.ts`:
 
@@ -120,13 +159,13 @@ export default defineConfig({
 Then just run `npm run dev` (`vite`):
 
 - **Serve-only (`apply: 'serve'`):** Automatically skipped during `vite build`; `vite preview` is also skipped unless `preview: true` is enabled.
-- **Auto-configures Vite:** Adds `.trycloudflare.com` (and the publish hostname) to `server.allowedHosts` (and `preview.allowedHosts` when `preview: true`) to avoid `403 Blocked request`, and sets `server.hmr.clientPort: 443` when unset so HMR WebSockets work over HTTPS.
+- **Auto-configures Vite:** Adds `.trycloudflare.com` (and the publish hostname) to `server.allowedHosts` (and `preview.allowedHosts` when `preview: true`), and sets `server.hmr.clientPort: 443` when unset so HMR WebSockets work over HTTPS.
 - **Full lifecycle management:** Detects Vite's bound port (even if `5173` or `4173` increments), prints the `trycloudflare.com`, Worker proxy, and Pages URLs on startup, rotates and republishes on tunnel failure, and kills `cloudflared` cleanly when Vite exits.
 - **Plugin options:** `enabled`, `preview` (`boolean`, default `false` — enables `configurePreviewServer` + `preview.allowedHosts` for `vite preview` while `apply: 'serve'` keeps `vite build` untouched), `stable`, `publish` (`true | 'default' | string`), `key`, `token` (defaults to `CFJS_API_TOKEN`), `pagesUrl`, `configureAllowedHosts`, `configureHmr`, `onUrl`, `onError`, `onEvent`, plus all [`startCloudflared` options](#startcloudflaredoptions) (`verbose`, `delay`, `afterFaultRetries`, `startupTimeoutMs`, `startupMaxLines`, `startupRetries`, `publicCheckIntervalMs`, `cloudflaredPath`, `protocol`).
 
 ### Option 2: Two-terminal CLI (or custom Node script)
 
-If you prefer not to modify `vite.config.js` via plugin, allow tunnel hosts in `server.allowedHosts` (required in Vite 5.4+ / 6+) and set `server.hmr.clientPort: 443` if HMR connects to `:5173` instead of `:443`:
+If you prefer not to use the Vite plugin, allow tunnel hosts in `server.allowedHosts` and set `server.hmr.clientPort: 443`:
 
 ```js
 import { defineConfig } from 'vite';
@@ -423,7 +462,7 @@ Stores `<key> -> https://<random>.trycloudflare.com` in Cloudflare D1 with a 3-s
 - **Shortest proxy URL:** `https://<worker>/<key>` (or `https://<worker>/<key>/subpath`)
 - **Zero-prefix custom domain:** `https://<key>.<your-domain>` (set `BASE_DOMAIN` in `cloudflare/worker/wrangler.jsonc`, or use any `>= 3`-label custom domain; `.workers.dev` and `.pages.dev` are automatically excluded)
 - **Asset & SPA routing:** Issuing HTML under `/<key>` sets an `HttpOnly` `__cfjs_key` cookie (stripped before forwarding upstream) and checks `Referer` so root-relative assets like `/_next/...` or `/assets/...` resolve seamlessly.
-- **WebSocket / HMR & redirects:** Passes through `101` WebSocket upgrades (Vite/Next.js HMR) and rewrites `Location` headers with `redirect: "manual"`.
+- **WebSocket & redirects:** Passes through `101` WebSocket upgrades (HMR, live sockets) and rewrites `Location` headers with `redirect: "manual"`.
 - **Write protection (`API_TOKEN`):** When `API_TOKEN` secret is set, `PUT /_u/:key`, `POST /_u`, `DELETE /_u/:key`, and legacy `GET /?key=<key>&url=<url>` require `Authorization: Bearer <token>` or `?token=<token>`. `GET /_u/:key` and proxy traffic stay public.
 
 ### 2. Pages Seamless `<iframe>` Viewer (`cloudflare/pages/index.html`)
@@ -439,7 +478,7 @@ Deployed under Pages project **`cfdjs`** (serving at `https://cfdjs.pages.dev`, 
 - **Query options:**
   - `?mode=proxy` — Points the `<iframe>` at `<workerUrl>/<key>` instead of the raw `trycloudflare.com` domain (forces a fresh iframe reload via `about:blank` on rotation).
   - `?api=<workerUrl>` — Overrides `/config.json` and the default Worker URL dynamically.
-- **Google Search Console verification:** Either uncomment and replace `<meta name="google-site-verification" content="YOUR_GSC_VERIFICATION_TOKEN" />` in `cloudflare/pages/index.html` (or place the `google*.html` verification file inside `cloudflare/pages/`), redeploy (`WRANGLER_ACC=connectwithsanthoshmk@gmail.com node cloudflare/scripts/deploy.mjs --skip-worker` or `node cloudflare/scripts/deploy.mjs`), and submit `https://cfdjs.pages.dev/sitemap.xml`.
+- **Google Search Console verification:** Update the `<meta name="google-site-verification" content="..." />` tag in `cloudflare/pages/index.html` (or place a `google*.html` verification file inside `cloudflare/pages/`), redeploy (`node cloudflare/scripts/deploy.mjs --skip-worker` or `node cloudflare/scripts/deploy.mjs`), and submit your `/sitemap.xml` (such as `https://cfdjs.pages.dev/sitemap.xml`).
 
 ### 3. Deploy to Cloudflare
 
